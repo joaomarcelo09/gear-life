@@ -34,6 +34,7 @@ export type Contracts = {
   record_odometer: [{ vehicleId: string; readingDate: string; kilometres: number }, { reading: Reading; vehicle: VehicleSummary }];
   record_maintenance: [{ vehicleId: string; serviceDate: string; kilometres: number; costCents?: number | null; notes?: string | null; evidenceReference?: string | null; actions: { vehicleComponentId: string; type: ActionType; findings?: string | null; baselinePrecision?: Precision | null; ruleId?: string | null; ruleVersion?: number | null }[] }, { event: MaintenanceEvent; actions: MaintenanceAction[]; affectedComponentIds: string[] }];
   list_maintenance_history: [{ vehicleId: string; componentId?: string | null; actionType?: ActionType | null; fromDate?: string | null; toDate?: string | null; pagination?: { offset: number; limit: number } | null }, { entries: { event: MaintenanceEvent; actions: MaintenanceAction[] }[]; totals: { eventCount: number; costCents: number; eventsWithCost: number } }];
+  correction_records: [{ vehicleId: string }, { readings: Reading[]; audits: { auditId: string; entityType: string; entityId: string; priorRevision: number; newRevision: number; priorValues: unknown; newValues: unknown; reason: string; correctedAt: string }[]; actionRevisions: Record<string, number> }];
   correct_record: [{ entityType: EntityType; entityId: string; expectedRevision: number; replacementValues: ReplacementValues; reason: string }, { revision: number; auditId: string; affectedEntityIds: string[] }];
   export_backup: [{ destination: string }, { destination: string; schemaVersion: number; exportedAt: string }];
 };
@@ -54,6 +55,7 @@ export const commands = {
   recordOdometer: (request: Contracts['record_odometer'][0]) => call('record_odometer', request),
   recordMaintenance: (request: Contracts['record_maintenance'][0]) => call('record_maintenance', request),
   listMaintenanceHistory: (request: Contracts['list_maintenance_history'][0]) => call('list_maintenance_history', request),
+  correctionRecords: (request: Contracts['correction_records'][0]) => call('correction_records', request),
   correctRecord: (request: Contracts['correct_record'][0]) => call('correct_record', request),
   exportBackup: (request: Contracts['export_backup'][0]) => call('export_backup', request),
 };
