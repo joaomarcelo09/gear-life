@@ -1,0 +1,6 @@
+{
+  "required": { "code": "REQUIRED", "field": "vehicleId", "message": "Value is required" },
+  "invalid": { "code": "INVALID_VALUE", "field": null, "message": "Invalid request" },
+  "storage": { "code": "STORAGE_ERROR", "field": null, "message": "Unable to open or read the local database" },
+  "notImplemented": { "code": "NOT_IMPLEMENTED", "field": null, "message": "This operation is not available yet" }
+}

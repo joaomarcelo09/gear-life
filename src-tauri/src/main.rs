@@ -1,4 +1,4 @@
-use gear_life::bridge::*;
+use gear_life::commands::*;
 use tauri::Manager;
 
 fn main() {

@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { commands } from '../src/commands';
+import { commands, type IpcError } from '../src/commands';
+import errors from '../src-tauri/src/commands/fixtures/errors.json';
 import fixture from '../src-tauri/src/domain/tests/fixtures/record_maintenance.json';
 
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue({}));
@@ -19,4 +20,16 @@ test('all wrappers use their exact command name and request envelope', async () 
   await commands.exportBackup({ destination: 'backup' });
   expect(invoke.mock.calls.map(([name]) => name)).toEqual(['list_vehicle_templates', 'create_vehicle', 'get_vehicle', 'list_components', 'get_component_projection', 'get_vehicle_projections', 'record_odometer', 'record_maintenance', 'list_maintenance_history', 'correct_record', 'export_backup']);
   expect(invoke.mock.calls[7][1]).toEqual({ request: fixture });
+});
+
+
+test('shared error contracts pass through the command client', async () => {
+  const fixtures: IpcError[] = [errors.required, errors.invalid, errors.storage, errors.notImplemented];
+  expect(fixtures.map(({ code, field }) => [code, field])).toEqual([
+    ['REQUIRED', 'vehicleId'], ['INVALID_VALUE', null], ['STORAGE_ERROR', null], ['NOT_IMPLEMENTED', null],
+  ]);
+  for (const error of fixtures) {
+    invoke.mockRejectedValueOnce(error);
+    await expect(commands.getVehicle({ vehicleId: 'v' })).rejects.toEqual(error);
+  }
 });
