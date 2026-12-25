@@ -104,6 +104,36 @@ integer!(IntervalMonths, true);
 integer!(Revision, false);
 integer!(Version, true);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "i64", into = "i64")]
+pub struct SignedKilometres(i64);
+impl SignedKilometres {
+    pub fn new(value: i64) -> DomainResult<Self> {
+        if !(-(MAX_SAFE_INTEGER as i64)..=(MAX_SAFE_INTEGER as i64)).contains(&value) {
+            return Err(error(
+                ErrorCode::OutOfRange,
+                "SignedKilometres",
+                "Value is outside the allowed range",
+            ));
+        }
+        Ok(Self(value))
+    }
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+impl TryFrom<i64> for SignedKilometres {
+    type Error = DomainError;
+    fn try_from(value: i64) -> DomainResult<Self> {
+        Self::new(value)
+    }
+}
+impl From<SignedKilometres> for i64 {
+    fn from(value: SignedKilometres) -> i64 {
+        value.0
+    }
+}
+
 impl std::fmt::Display for DomainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
@@ -215,15 +245,14 @@ enumeration!(ScheduleState {
 });
 enumeration!(EvidenceClass {
     Official,
-    Secondary,
-    UserProvided,
+    TechnicalEstimate,
+    UserAssumption,
     Unknown
 });
 enumeration!(ReviewStatus {
     Draft,
     Verified,
-    Rejected,
-    Unknown
+    Rejected
 });
 enumeration!(BaselinePrecision {
     Exact,
@@ -315,7 +344,12 @@ model!(ComponentInstance {
     component: VehicleComponent,
     definition: ComponentDefinition
 });
-model!(Projection { vehicle_component_id: VehicleComponentId, as_of_date: CivilDate, tracking_state: TrackingState, schedule_state: ScheduleState, strategy: Strategy, baseline: Option<BaselineDeclaration>, reference: Option<ReferenceRule>, user_reference: Option<UserReference>, source: Option<Source>, latest_reading: Option<OdometerReading>, latest_service: Option<MaintenanceAction>, latest_inspection: Option<MaintenanceAction>, progress: Option<f64>, distance_remaining_km: Option<i64>, days_remaining: Option<i64>, due_date: Option<CivilDate>, partial_coverage: bool });
+model!(ProjectionService {
+    action: MaintenanceAction,
+    service_date: CivilDate,
+    km: Kilometres
+});
+model!(Projection { vehicle_component_id: VehicleComponentId, as_of_date: CivilDate, tracking_state: TrackingState, schedule_state: ScheduleState, strategy: Strategy, baseline: Option<BaselineDeclaration>, reference: Option<ReferenceRule>, user_reference: Option<UserReference>, source: Option<Source>, latest_reading: Option<OdometerReading>, latest_service: Option<ProjectionService>, latest_inspection: Option<ProjectionService>, progress: Option<f64>, distance_remaining_km: Option<SignedKilometres>, days_remaining: Option<i64>, due_date: Option<CivilDate>, partial_coverage: bool });
 model!(HistoryEntry { event: MaintenanceEvent, actions: Vec<MaintenanceAction> });
 model!(HistoryTotals {
     event_count: u64,
@@ -361,11 +395,41 @@ model!(Pagination {
 });
 model!(ListMaintenanceHistoryRequest { vehicle_id: VehicleId, component_id: Option<VehicleComponentId>, action_type: Option<ActionType>, from_date: Option<CivilDate>, to_date: Option<CivilDate>, pagination: Option<Pagination> });
 model!(ListMaintenanceHistoryResponse { entries: Vec<HistoryEntry>, totals: HistoryTotals });
+macro_rules! replacement_model {
+    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct $name { $(pub $field: $ty),* }
+    };
+}
+replacement_model!(VehicleReplacement { nickname: String, usage_profile: Option<UsageProfile> });
+replacement_model!(OdometerReadingReplacement {
+    reading_date: CivilDate,
+    km: Kilometres
+});
+replacement_model!(MaintenanceEventReplacement { service_date: CivilDate, km: Kilometres, cost_cents: Option<BrlCents>, notes: Option<String>, evidence_reference: Option<String> });
+replacement_model!(MaintenanceActionReplacement { vehicle_component_id: VehicleComponentId, r#type: ActionType, findings: Option<String>, baseline_precision: BaselinePrecision, rule_id: Option<RuleId>, rule_version: Option<Version> });
+replacement_model!(BaselineDeclarationReplacement { purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision, origin: BaselineOrigin });
+replacement_model!(UserReferenceReplacement {
+    lifespan_km: IntervalKm
+});
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ReplacementValues {
+    Vehicle(VehicleReplacement),
+    OdometerReading(OdometerReadingReplacement),
+    MaintenanceEvent(MaintenanceEventReplacement),
+    MaintenanceAction(MaintenanceActionReplacement),
+    BaselineDeclaration(BaselineDeclarationReplacement),
+    UserReference(UserReferenceReplacement),
+}
+
 model!(CorrectRecordRequest {
     entity_type: EntityType,
     entity_id: String,
     expected_revision: Revision,
-    replacement_values: serde_json::Value,
+    replacement_values: ReplacementValues,
     reason: String
 });
 model!(CorrectRecordResponse { revision: Revision, audit_id: AuditId, affected_entity_ids: Vec<String> });
@@ -421,9 +485,53 @@ impl BaselineDeclaration {
     }
 }
 impl CorrectRecordRequest {
-    pub fn validate(&self) -> DomainResult<()> {
+    pub fn validate(&self, today: &CivilDate) -> DomainResult<()> {
         required(&self.entity_id, "entityId")?;
-        required(&self.reason, "reason")
+        required(&self.reason, "reason")?;
+        match (&self.entity_type, &self.replacement_values) {
+            (EntityType::Vehicle, ReplacementValues::Vehicle(value)) => {
+                required(&value.nickname, "nickname")
+            }
+            (EntityType::OdometerReading, ReplacementValues::OdometerReading(value)) => {
+                validate_not_future(&value.reading_date, today, "readingDate")
+            }
+            (EntityType::MaintenanceEvent, ReplacementValues::MaintenanceEvent(value)) => {
+                validate_not_future(&value.service_date, today, "serviceDate")
+            }
+            (EntityType::MaintenanceAction, ReplacementValues::MaintenanceAction(value)) => {
+                required(&value.vehicle_component_id.0, "vehicleComponentId")?;
+                if value.rule_id.is_some() != value.rule_version.is_some() {
+                    return Err(error(
+                        ErrorCode::InvalidValue,
+                        "ruleId",
+                        "Rule identifier and version must be supplied together",
+                    ));
+                }
+                if let Some(id) = &value.rule_id {
+                    required(&id.0, "ruleId")?;
+                }
+                Ok(())
+            }
+            (EntityType::BaselineDeclaration, ReplacementValues::BaselineDeclaration(value)) => {
+                if value.date.is_none() && value.km.is_none() {
+                    return Err(error(
+                        ErrorCode::Required,
+                        "baseline",
+                        "A date or kilometre value is required",
+                    ));
+                }
+                if let Some(date) = &value.date {
+                    validate_not_future(date, today, "date")?;
+                }
+                Ok(())
+            }
+            (EntityType::UserReference, ReplacementValues::UserReference(_)) => Ok(()),
+            _ => Err(error(
+                ErrorCode::InvalidValue,
+                "replacementValues",
+                "Replacement values do not match entity type",
+            )),
+        }
     }
 }
 impl ListMaintenanceHistoryRequest {
