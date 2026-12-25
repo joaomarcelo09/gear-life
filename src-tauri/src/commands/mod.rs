@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use gear_life_domain::*;
-use gear_life_repositories::Repository;
+use gear_life_repositories::{Repository, StorageError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -65,31 +65,39 @@ fn today() -> CivilDate {
 pub struct Database {
     path: Option<PathBuf>,
     repository: Mutex<Option<Repository>>,
+    demo: bool,
 }
 
 impl Database {
     pub fn new(path: Option<PathBuf>) -> Self {
-        let repository = path.as_ref().and_then(|path| {
-            std::fs::create_dir_all(path.parent()?).ok()?;
-            Repository::open(path).ok()
-        });
+        Self::with_demo(path, false)
+    }
+
+    pub fn with_demo(path: Option<PathBuf>, demo: bool) -> Self {
         Self {
             path,
-            repository: Mutex::new(repository),
+            repository: Mutex::new(None),
+            demo,
         }
     }
 
     fn with_repository<T>(
         &self,
-        operation: impl FnOnce(&Repository) -> Result<T, IpcError>,
+        operation: impl FnOnce(&mut Repository) -> Result<T, IpcError>,
     ) -> Result<T, IpcError> {
         let mut repository = self.repository.lock().map_err(|_| storage())?;
         if repository.is_none() {
             let path = self.path.as_ref().ok_or_else(storage)?;
             std::fs::create_dir_all(path.parent().ok_or_else(storage)?).map_err(|_| storage())?;
-            *repository = Some(Repository::open(path).map_err(|_| storage())?);
+            let mut opened = Repository::open(path).map_err(|_| storage())?;
+            if self.demo {
+                opened
+                    .import_catalog(include_str!("../../fixtures/demo.json"))
+                    .map_err(|_| storage())?;
+            }
+            *repository = Some(opened);
         }
-        operation(repository.as_ref().ok_or_else(storage)?)
+        operation(repository.as_mut().ok_or_else(storage)?)
     }
 }
 
@@ -100,7 +108,9 @@ pub fn list_vehicle_templates(
 ) -> Result<ListVehicleTemplatesResponse, IpcError> {
     let _: ListVehicleTemplatesRequest = decode(request)?;
     database.with_repository(|repository| {
-        let templates = repository.list_vehicle_templates().map_err(|_| storage())?;
+        let templates = repository
+            .garage_templates(database.demo)
+            .map_err(|_| storage())?;
         Ok(ListVehicleTemplatesResponse { templates })
     })
 }
@@ -117,21 +127,90 @@ macro_rules! command {
     };
 }
 
-command!(
-    create_vehicle,
-    CreateVehicleRequest,
-    CreateVehicleResponse,
-    |r| r.validate(&today())
-);
-command!(get_vehicle, GetVehicleRequest, GetVehicleResponse, |r| {
-    required(&r.vehicle_id.0, "vehicleId")
-});
-command!(
-    list_components,
-    ListComponentsRequest,
-    ListComponentsResponse,
-    |r| required(&r.vehicle_id.0, "vehicleId")
-);
+fn garage_error(error: StorageError) -> IpcError {
+    let (code, field, message) = match error {
+        StorageError::NotFound => ("NOT_FOUND", "vehicleId", "Veículo não encontrado"),
+        StorageError::UnsupportedTemplate => ("INVALID_VALUE", "templateId", "Modelo indisponível"),
+        StorageError::ChronologyConflict => (
+            "CHRONOLOGY_CONFLICT",
+            "kilometres",
+            "Quilometragem incompatível com outras leituras",
+        ),
+        _ => return storage(),
+    };
+    IpcError {
+        code: code.into(),
+        field: Some(field.into()),
+        message: message.into(),
+    }
+}
+
+#[tauri::command]
+pub fn list_vehicles(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<ListVehiclesResponse, IpcError> {
+    let _: ListVehiclesRequest = decode(request)?;
+    database.with_repository(|r| {
+        Ok(ListVehiclesResponse {
+            vehicles: r.list_vehicles().map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn create_vehicle(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<CreateVehicleResponse, IpcError> {
+    let request: CreateVehicleRequest = decode(request)?;
+    request.validate(&today())?;
+    database.with_repository(|r| {
+        Ok(CreateVehicleResponse {
+            vehicle: r
+                .create_vehicle(&request, database.demo)
+                .map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn get_vehicle(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<GetVehicleResponse, IpcError> {
+    let request: GetVehicleRequest = decode(request)?;
+    required(&request.vehicle_id.0, "vehicleId")?;
+    database.with_repository(|r| {
+        Ok(GetVehicleResponse {
+            vehicle: r.get_vehicle(&request.vehicle_id.0).map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn list_components(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<ListComponentsResponse, IpcError> {
+    let request: ListComponentsRequest = decode(request)?;
+    required(&request.vehicle_id.0, "vehicleId")?;
+    database.with_repository(|r| {
+        Ok(ListComponentsResponse {
+            components: r.list_components(&request).map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn environment(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<Value, IpcError> {
+    let _: ListVehiclesRequest = decode(request)?;
+    Ok(serde_json::json!({"demo": database.demo}))
+}
+
 command!(
     get_component_projection,
     GetComponentProjectionRequest,
@@ -144,12 +223,18 @@ command!(
     GetVehicleProjectionsResponse,
     |r| required(&r.vehicle_id.0, "vehicleId")
 );
-command!(
-    record_odometer,
-    RecordOdometerRequest,
-    RecordOdometerResponse,
-    |r| r.validate(&today())
-);
+#[tauri::command]
+pub fn record_odometer(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<RecordOdometerResponse, IpcError> {
+    let request: RecordOdometerRequest = decode(request)?;
+    request.validate(&today())?;
+    database.with_repository(|r| {
+        let (reading, vehicle) = r.record_odometer(&request).map_err(garage_error)?;
+        Ok(RecordOdometerResponse { reading, vehicle })
+    })
+}
 command!(
     record_maintenance,
     RecordMaintenanceRequest,
@@ -212,6 +297,8 @@ mod tests {
         let app = tauri::test::mock_builder()
             .manage(Database::new(None))
             .invoke_handler(tauri::generate_handler![
+                environment,
+                list_vehicles,
                 list_vehicle_templates,
                 create_vehicle,
                 get_vehicle,
@@ -230,6 +317,8 @@ mod tests {
             .build()
             .unwrap();
         let commands = [
+            "environment",
+            "list_vehicles",
             "list_vehicle_templates",
             "create_vehicle",
             "get_vehicle",
@@ -271,27 +360,6 @@ mod tests {
 
     #[test]
     fn requests_validate_and_unimplemented_commands_return_safe_errors() {
-        let error = get_vehicle(Some(json!({ "vehicleId": "" }))).unwrap_err();
-        assert_eq!(
-            serde_json::to_value(error).unwrap(),
-            error_fixtures()["required"]
-        );
-        let error = create_vehicle(Some(json!({ "templateId":"t", "templateVersion":1, "nickname":"n", "currentKm":0, "readingDate":"2024-01-01" }))).unwrap_err();
-        assert_eq!(error.code, "NOT_IMPLEMENTED");
-        assert_eq!(
-            record_odometer(Some(
-                json!({"vehicleId":"v", "readingDate":"bad", "kilometres":0})
-            ))
-            .unwrap_err()
-            .code,
-            "INVALID_VALUE"
-        );
-        assert_eq!(
-            list_components(Some(json!({"vehicleId":"v"})))
-                .unwrap_err()
-                .code,
-            "NOT_IMPLEMENTED"
-        );
         assert_eq!(
             get_component_projection(Some(json!({"vehicleComponentId":"c"})))
                 .unwrap_err()

@@ -1,22 +1,83 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import App from '../src/App';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-beforeEach(() => invoke.mockReset());
+beforeEach(() => { invoke.mockReset(); });
+afterEach(cleanup);
 
 test('renders an empty catalog after initialization', async () => {
-  invoke.mockResolvedValue({ templates: [] });
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
   render(<App />);
   expect(await screen.findByRole('heading', { name: 'Nenhum modelo disponível por enquanto' })).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith('list_vehicle_templates', { request: {} });
 });
 
 test('shows a failure and retries initialization', async () => {
-  invoke.mockRejectedValueOnce({ code: 'STORAGE_ERROR', field: null, message: 'error' }).mockResolvedValueOnce({ templates: [] });
+  invoke.mockImplementationOnce(() => Promise.reject({ code: 'STORAGE_ERROR' })).mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Nenhum modelo disponível por enquanto' })).toBeTruthy());
+});
+
+test('creates a fictional vehicle and records a reading', async () => {
+  const template = { templateId: 'fictional', version: 1, make: 'Fictício', model: 'Demonstração', modelYear: 2000, engine: 'Motor', body: 'Carroceria', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'DRAFT' };
+  const vehicle = { vehicle: { vehicleId: 'v1', nickname: 'Meu carro', templateId: 'fictional', templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } };
+  invoke.mockImplementation((name: string) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: [] });
+    if (name === 'create_vehicle') return Promise.resolve({ vehicle });
+    if (name === 'record_odometer') return Promise.resolve({ vehicle: { ...vehicle, latestKm: 120, readingDate: '2024-02-01' } });
+    return Promise.reject();
+  });
+  render(<App />);
+  expect(await screen.findByText(/dados fictícios/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Modelo'), { target: { value: '0' } });
+  fireEvent.change(screen.getByLabelText('Apelido'), { target: { value: 'Meu carro' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem atual'), { target: { value: '100' } });
+  fireEvent.change(screen.getByLabelText('Data da leitura'), { target: { value: '2024-01-01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Adicionar veículo' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Registrar leitura' }));
+  const readingForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
+  fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '120' } });
+  fireEvent.change(readingForm.getByLabelText('Data da leitura'), { target: { value: '2024-02-01' } });
+  fireEvent.click(readingForm.getByRole('button', { name: 'Salvar leitura' }));
+  expect(await screen.findByText(/120 km/)).toBeTruthy();
+});
+
+test('clears reading drafts when switching vehicles or cancelling', async () => {
+  const template = { templateId: 'fictional', version: 1, make: 'Fictício', model: 'Demonstração', modelYear: 2000, engine: 'Motor', body: 'Carroceria', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'DRAFT' };
+  const makeVehicle = (vehicleId: string, nickname: string) => ({ vehicle: { vehicleId, nickname, templateId: 'fictional', templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } });
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: true } : name === 'list_vehicles' ? { vehicles: [makeVehicle('v1', 'Primeiro'), makeVehicle('v2', 'Segundo')] } : { templates: [] }));
+  render(<App />);
+  const buttons = await screen.findAllByRole('button', { name: 'Registrar leitura' });
+  fireEvent.click(buttons[0]);
+  const readingForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
+  fireEvent.change(readingForm.getByLabelText('Data da leitura'), { target: { value: '2024-02-01' } });
+  fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '120' } });
+  fireEvent.click(buttons[1]);
+  expect(screen.getByText(/Segundo · Fictício Demonstração/)).toBeTruthy();
+  expect((readingForm.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+  expect((readingForm.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
+  fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '130' } });
+  fireEvent.click(readingForm.getByRole('button', { name: 'Cancelar' }));
+  fireEvent.click(buttons[1]);
+  const reopenedForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
+  expect((reopenedForm.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
+  expect((reopenedForm.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+});
+
+test('distinguishes production templates and shows the full selected identity', async () => {
+  const template = { templateId: 'one', version: 1, make: 'Marca', model: 'Modelo', modelYear: 2020, engine: 'Motor A', body: 'Sedã', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'VERIFIED' };
+  const other = { ...template, templateId: 'two', engine: 'Motor B', body: 'Hatch', market: 'Argentina' };
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [template, other] }));
+  render(<App />);
+  const select = await screen.findByLabelText('Modelo');
+  expect(screen.getByRole('option', { name: /Motor A · Sedã · Brasil/ })).toBeTruthy();
+  expect(screen.getByRole('option', { name: /Motor B · Hatch · Argentina/ })).toBeTruthy();
+  fireEvent.change(select, { target: { value: '1' } });
+  expect(screen.getByText('Marca Modelo 2020 · Padrão · Motor B · Hatch · Argentina', { selector: 'p' })).toBeTruthy();
 });
