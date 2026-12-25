@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Projections } from './Projections';
+import { Projections, formatProfile } from './Projections';
 import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
 import { CorrectionEditor, CorrectionHistory, labels, type Editor } from './CorrectionDetails';
 import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
@@ -32,6 +32,7 @@ export default function App() {
   const [reason, setReason] = useState('');
   const [showRecords, setShowRecords] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [projectionVersion, setProjectionVersion] = useState(0);
 
   const currentRequest = useRef(0);
   const currentVehicle = useRef('');
@@ -58,6 +59,7 @@ export default function App() {
   }
 
   async function refreshAfterMaintenance(vehicleId: string) {
+    setProjectionVersion(value => value + 1);
     const [garage, data, events, componentData] = await Promise.all([commands.listVehicles({}), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
     setVehicles(garage.vehicles);
     if (currentVehicle.current !== vehicleId) return;
@@ -242,7 +244,7 @@ export default function App() {
                 <li key={item.vehicle.vehicleId}>
                   <h3>{item.vehicle.nickname}</h3>
                   <p>{identity(item.template, demo)}</p>
-                  <p>Uso fixado: {item.vehicle.usageProfile === 'NORMAL' ? 'Normal' : item.vehicle.usageProfile === 'SEVERE' ? 'Severo' : 'Não informado'}</p>
+                  <p>Uso fixado: {formatProfile(item.vehicle.usageProfile)}</p>
                   <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
                   <button type="button" onClick={() => { if (readingVehicle && readingVehicle !== item.vehicle.vehicleId) selectReadingVehicle(''); setProjectionVehicle(item.vehicle.vehicleId); }}>Ver referências</button>
                   <button type="button" disabled={busy} onClick={() => selectReadingVehicle(item.vehicle.vehicleId)}>Registrar leitura</button>
@@ -252,7 +254,7 @@ export default function App() {
             </ul>
           )}
         </section>
-        {projectionVehicle && vehicles.some(item => item.vehicle.vehicleId === projectionVehicle) && <Projections key={projectionVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === projectionVehicle)!} demo={demo} refreshVersion={refreshVersion} onClose={() => setProjectionVehicle('')} />}
+        {projectionVehicle && vehicles.some(item => item.vehicle.vehicleId === projectionVehicle) && <Projections key={projectionVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === projectionVehicle)!} demo={demo} refreshVersion={refreshVersion + projectionVersion} onClose={() => setProjectionVehicle('')} />}
         {message && <p role="alert">{message}</p>}
         {activeVehicle && !showRecords && (
           <section className="empty-state">

@@ -1,6 +1,6 @@
 use gear_life_domain::{
-    CreateVehicleRequest, ListComponentsRequest, ListMaintenanceHistoryRequest,
-    RecordMaintenanceRequest, RecordOdometerRequest, CivilDate, Strategy,
+    CivilDate, CreateVehicleRequest, ListComponentsRequest, ListMaintenanceHistoryRequest,
+    RecordMaintenanceRequest, RecordOdometerRequest, Strategy,
 };
 use gear_life_repositories::{Repository, StorageError};
 use serde_json::{json, Value};
@@ -523,15 +523,31 @@ fn demo_upgrade_preserves_existing_vehicles_and_supports_multi_action_service() 
 #[test]
 fn demo_v3_upgrade_keeps_old_vehicles_and_adds_fictional_examples() {
     let mut repo = Repository::open_in_memory().unwrap();
-    repo.import_catalog(include_str!("../../../fixtures/demo-v2.json")).unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v2.json"))
+        .unwrap();
     let old = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":2,"nickname":"old","currentKm":100,"readingDate":"2024-01-01","usageProfile":"NORMAL"})), true).unwrap().vehicle.vehicle_id.0;
-    repo.import_catalog(include_str!("../../../fixtures/demo-v3.json")).unwrap();
-    repo.import_catalog(include_str!("../../../fixtures/demo-v3.json")).unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v3.json"))
+        .unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v3.json"))
+        .unwrap();
     let new = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":3,"nickname":"new","currentKm":100,"readingDate":"2024-01-01","usageProfile":"NORMAL"})), true).unwrap().vehicle.vehicle_id.0;
-    let old_projections = repo.vehicle_projections(&old, &CivilDate::parse("2024-02-01").unwrap()).unwrap();
-    let new_projections = repo.vehicle_projections(&new, &CivilDate::parse("2024-02-01").unwrap()).unwrap();
+    let old_projections = repo
+        .vehicle_projections(&old, &CivilDate::parse("2024-02-01").unwrap())
+        .unwrap();
+    let new_projections = repo
+        .vehicle_projections(&new, &CivilDate::parse("2024-02-01").unwrap())
+        .unwrap();
     assert_eq!(old_projections.projections.len(), 2);
-    assert!(new_projections.projections.iter().any(|p| p.strategy == Strategy::Unknown));
-    assert!(new_projections.projections.iter().any(|p| p.strategy == Strategy::OfficialInterval));
-    assert!(new_projections.projections.iter().any(|p| p.strategy == Strategy::Inspection));
+    assert!(new_projections
+        .projections
+        .iter()
+        .any(|p| p.strategy == Strategy::Unknown));
+    assert!(new_projections
+        .projections
+        .iter()
+        .any(|p| p.strategy == Strategy::OfficialInterval));
+    assert!(new_projections
+        .projections
+        .iter()
+        .any(|p| p.strategy == Strategy::Inspection));
 }

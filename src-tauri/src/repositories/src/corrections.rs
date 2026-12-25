@@ -14,6 +14,7 @@ pub struct CorrectionRecords {
     pub readings: Vec<gear_life_domain::OdometerReading>,
     pub audits: Vec<gear_life_domain::CorrectionAudit>,
     pub actions: Vec<EditableAction>,
+    pub baselines: Vec<gear_life_domain::BaselineDeclaration>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -304,7 +305,12 @@ impl Repository {
         let readings = statement.query_map([vehicle], |r| Ok(json!({"readingId":r.get::<_,String>(0)?,"vehicleId":vehicle,"readingDate":r.get::<_,String>(1)?,"km":r.get::<_,u64>(2)?,"createdAt":r.get::<_,String>(3)?,"revision":r.get::<_,u64>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
         let audits = read_audits(&self.connection, vehicle)?;
         let actions = read_actions(&self.connection, vehicle)?;
-        serde_json::from_value(json!({"readings": readings, "audits": audits, "actions": actions}))
+        let mut statement = self.connection.prepare("SELECT d.data FROM baseline_declarations d JOIN vehicle_components c ON c.id=d.component_id WHERE c.vehicle_id=?1 ORDER BY d.rowid")?;
+        let rows = statement.query_map([vehicle], |row| row.get::<_, String>(0))?;
+        let baselines = rows
+            .map(|row| decode_json::<gear_life_domain::BaselineDeclaration>(&row?))
+            .collect::<Result<Vec<_>, _>>()?;
+        serde_json::from_value(json!({"readings": readings, "audits": audits, "actions": actions, "baselines": baselines}))
             .map_err(|error| StorageError::Catalog(error.to_string()))
     }
 }

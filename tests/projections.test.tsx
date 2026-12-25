@@ -52,7 +52,7 @@ test('submits an approximate declaration for the selected vehicle component', as
   const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'SEVERE' } } as VehicleSummary;
   invoke.mockImplementation((name: string) => Promise.resolve(name === 'get_vehicle_projections' ? { projections: [base] } : name === 'list_components' ? { components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Peça' } }] } : {}));
   render(<Projections vehicle={vehicle} demo onClose={() => {}} />);
-  expect(await screen.findByText('Perfil fixado: Severo')).toBeTruthy();
+  expect(await screen.findByText(/Perfil fixado: Severo/)).toBeTruthy();
   fireEvent.click(screen.getByText('Declarar premissas do usuário'));
   fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
@@ -99,4 +99,54 @@ test('refreshes the projection when the vehicle data changes', async () => {
   progress = 125.4;
   rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={1} />);
   expect(await screen.findByText('Progresso da referência: 125,4%')).toBeTruthy();
+});
+
+
+test('shows the effective user interval separately from superseded technical evidence', () => {
+  const reference = { ruleId: 'rule', version: 3, componentDefinitionId: 'd', strategy: 'THEORETICAL_LIFESPAN', intervalKm: 40000, intervalMonths: null, resetActions: [], usageProfile: 'NORMAL', sourceId: null, evidenceClass: 'TECHNICAL_ESTIMATE', reviewStatus: 'VERIFIED', conditions: null } as const;
+  render(<ProjectionDetails projection={{ ...base, strategy: 'THEORETICAL_LIFESPAN', reference: { ...reference, resetActions: [] }, userReference: { referenceId: 'r', vehicleComponentId: 'c', lifespanKm: 10000, createdAt: '2024-01-01', revision: 0 } }} />);
+  expect(screen.getByText(/Vida útil declarada pelo usuário: 10.000 km/)).toBeTruthy();
+  expect(screen.getByText(/Referência técnica substituída.*40.000 km.*versão da regra 3/)).toBeTruthy();
+  expect(screen.queryByText(/^Intervalo da referência:/)).toBeNull();
+});
+
+test('preserves superseded declarations for correction and defaults theoretical baselines to installation', async () => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL', templateVersion: 7 } } as VehicleSummary;
+  const baseline = { baselineId: 'old', vehicleComponentId: 'c', purpose: 'SERVICE', date: '2024-01-01', km: 100, precision: 'APPROXIMATE', origin: 'USER_DECLARATION', createdAt: '2024-01-02', revision: 2 };
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'get_vehicle_projections' ? { projections: [{ ...base, strategy: 'THEORETICAL_LIFESPAN' }] } : name === 'correction_records' ? { baselines: [baseline] } : { components: [] }));
+  render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} />);
+  expect(await screen.findByText(/Versão do modelo fixado: 7/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Declarar premissas do usuário'));
+  expect(screen.getByText(/vida útil teórica exige uma referência de instalação/)).toBeTruthy();
+  expect((screen.getAllByLabelText('Finalidade')[1] as HTMLSelectElement).value).toBe('INSTALLATION');
+  fireEvent.change(screen.getByLabelText('Motivo da correção da referência'), { target: { value: 'Correção' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Corrigir referência aproximada' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ entityId: 'old', expectedRevision: 2, reason: 'Correção' }) })));
+});
+
+test('hides stale projections after refresh failure and ignores superseded failures', async () => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL', templateVersion: 1 } } as VehicleSummary;
+  let rejectOld: (reason?: unknown) => void = () => {};
+  let count = 0;
+  invoke.mockImplementation((name: string) => {
+    if (name === 'get_vehicle_projections') {
+      count++;
+      if (count === 2) return new Promise((_resolve, reject) => { rejectOld = reject; });
+      if (count === 4) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ projections: [{ ...base, progress: count === 1 ? 20 : 30 }] });
+    }
+    if (name === 'correction_records') return Promise.resolve({ baselines: [] });
+    return Promise.resolve({ components: [] });
+  });
+  const { rerender } = render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={0} />);
+  expect(await screen.findByText('Progresso da referência: 20%')).toBeTruthy();
+  rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={1} />);
+  expect(screen.queryByText('Progresso da referência: 20%')).toBeNull();
+  rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={2} />);
+  expect(await screen.findByText('Progresso da referência: 30%')).toBeTruthy();
+  rejectOld(new Error('old failure'));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={3} />);
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByText('Progresso da referência: 30%')).toBeNull();
 });
