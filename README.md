@@ -33,6 +33,10 @@ The desktop host initializes its database in the application data directory and 
 
 Use **Exportar cópia** para escolher onde salvar uma cópia SQLite independente dos dados locais confirmados, incluindo todas as tabelas, histórico e configurações disponíveis. Arquivos existentes não são substituídos; escolha outro nome. A cópia de demonstração contém apenas os dados da demonstração. O arquivo pode conter informações pessoais e não é criptografado pelo aplicativo: guarde-o em local seguro e controle com quem o compartilha. A exportação não envia dados pela rede nem restaura cópias.
 
+No Linux, o seletor usa GTK 3 e requer as bibliotecas GTK 3 e uma sessão gráfica funcional; não depende de portal de arquivos ou Zenity. Se o seletor não puder ser aberto, o aplicativo informa uma falha de seleção: verifique o ambiente gráfico e tente novamente. Cancelar o diálogo não cria uma cópia.
+
+O seletor abre com tamanho inicial de 800 × 600; telas menores ou configurações de escala e tema podem exigir ajuste da janela pelo ambiente gráfico.
+
 Before claiming M1 complete, run the domain and repository tests using their independent manifests, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo check --manifest-path src-tauri/Cargo.toml`, `npm run typecheck`, `npm test`, and `npm run build`. In a provisioned graphical desktop, use an isolated application data directory, launch twice and verify the empty catalog persists. Also make the database inaccessible, verify the error and retry states, and confirm existing data remains intact. These desktop gates require a graphical environment and have not been verified in this worktree.
 
 Para abrir uma demonstração local e offline, execute `npm run tauri dev -- --demo`. Ela usa dados fictícios em `demonstracao/gear-life-demo.sqlite3` dentro dos dados do aplicativo, separados da garagem de produção. Para reiniciar a demonstração, feche o aplicativo e remova somente essa pasta `demonstracao`. A disponibilidade dos modelos fictícios não representa verificação de aplicação veicular.
