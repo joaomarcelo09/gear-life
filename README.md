@@ -35,6 +35,8 @@ Use **Exportar cópia** para escolher onde salvar uma cópia SQLite independente
 
 No Linux, o seletor usa GTK 3 e requer as bibliotecas GTK 3 e uma sessão gráfica funcional; não depende de portal de arquivos ou Zenity. Se o seletor não puder ser aberto, o aplicativo informa uma falha de seleção: verifique o ambiente gráfico e tente novamente. Cancelar o diálogo não cria uma cópia.
 
+O seletor solicita até 800 × 600 pixels, limitados à área útil do monitor com uma margem de 16 pixels em cada lado. Se a área útil não estiver disponível, solicita 800 × 600. O tamanho mínimo imposto pelo GTK e o posicionamento controlado pelo gerenciador de janelas podem limitar o ajuste, especialmente em telas muito pequenas ou no Wayland.
+
 O seletor abre com tamanho inicial de 800 × 600; telas menores ou configurações de escala e tema podem exigir ajuste da janela pelo ambiente gráfico.
 
 Before claiming M1 complete, run the domain and repository tests using their independent manifests, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo check --manifest-path src-tauri/Cargo.toml`, `npm run typecheck`, `npm test`, and `npm run build`. In a provisioned graphical desktop, use an isolated application data directory, launch twice and verify the empty catalog persists. Also make the database inaccessible, verify the error and retry states, and confirm existing data remains intact. These desktop gates require a graphical environment and have not been verified in this worktree.

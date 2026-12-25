@@ -373,6 +373,21 @@ fn export_selected(
 }
 
 #[cfg(target_os = "linux")]
+fn backup_dialog_bounds(x: i32, y: i32, width: i32, height: i32) -> Option<(i32, i32, i32, i32)> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let dialog_width = 800.min((width - 32).max(1));
+    let dialog_height = 600.min((height - 32).max(1));
+    Some((
+        x.saturating_add((width - dialog_width) / 2),
+        y.saturating_add((height - dialog_height) / 2),
+        dialog_width,
+        dialog_height,
+    ))
+}
+
+#[cfg(target_os = "linux")]
 async fn select_backup_destination<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<Option<PathBuf>, IpcError> {
@@ -391,6 +406,28 @@ async fn select_backup_destination<R: tauri::Runtime>(
         dialog.set_default_size(800, 600);
         dialog.set_position(gtk::WindowPosition::Center);
         dialog.set_current_name("gear-life-backup.sqlite3");
+        dialog.connect_map(|dialog| {
+            let dialog = dialog.downgrade();
+            gtk::glib::idle_add_local_once(move || {
+                let Some(dialog) = dialog.upgrade() else {
+                    return;
+                };
+                let display = dialog.display();
+                let monitor = dialog
+                    .window()
+                    .and_then(|window| display.monitor_at_window(&window))
+                    .or_else(|| display.primary_monitor());
+                if let Some(bounds) = monitor.and_then(|monitor| {
+                    let area = monitor.workarea();
+                    backup_dialog_bounds(area.x(), area.y(), area.width(), area.height())
+                }) {
+                    dialog.resize(bounds.2, bounds.3);
+                    dialog.move_(bounds.0, bounds.1);
+                } else {
+                    dialog.resize(800, 600);
+                }
+            });
+        });
         dialog.connect_response(move |dialog, response| {
             let result = picker_response(response, dialog.filename());
             let _ = sender.send(result);
@@ -435,6 +472,22 @@ pub async fn export_backup<R: tauri::Runtime>(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn backup_dialog_fits_available_work_area() {
+        assert_eq!(
+            backup_dialog_bounds(0, 0, 1024, 720),
+            Some((112, 60, 800, 600))
+        );
+        assert_eq!(
+            backup_dialog_bounds(-800, 30, 640, 480),
+            Some((-784, 46, 608, 448))
+        );
+        assert_eq!(backup_dialog_bounds(0, 0, 20, 20), Some((9, 9, 1, 1)));
+        assert_eq!(backup_dialog_bounds(0, 0, 0, 720), None);
+        assert_eq!(backup_dialog_bounds(0, 0, 1024, -1), None);
+    }
 
     #[test]
     fn managed_destinations_are_reserved_in_both_modes() {
