@@ -100,13 +100,8 @@ pub fn list_vehicle_templates(
 ) -> Result<ListVehicleTemplatesResponse, IpcError> {
     let _: ListVehicleTemplatesRequest = decode(request)?;
     database.with_repository(|repository| {
-        repository
-            .connection()
-            .query_row("SELECT count(*) FROM catalog_entries", [], |row| {
-                row.get::<_, u64>(0)
-            })
-            .map_err(|_| storage())?;
-        Ok(ListVehicleTemplatesResponse { templates: vec![] })
+        let templates = repository.list_vehicle_templates().map_err(|_| storage())?;
+        Ok(ListVehicleTemplatesResponse { templates })
     })
 }
 

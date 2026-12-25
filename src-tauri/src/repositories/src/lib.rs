@@ -1,11 +1,13 @@
 use std::fmt;
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use gear_life_domain::{catalog::Catalog, VehicleTemplate};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/001_catalog_versions.sql"),
     include_str!("../../../migrations/002_catalog_entries.sql"),
+    include_str!("../../../migrations/003_catalog_snapshots.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -13,6 +15,7 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 #[derive(Debug)]
 pub enum StorageError {
     Sqlite(rusqlite::Error),
+    Catalog(String),
     ForeignKeysUnavailable,
     RecursiveTriggersUnavailable,
     UnsupportedSchema { found: u32, supported: u32 },
@@ -22,6 +25,7 @@ impl fmt::Display for StorageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Sqlite(error) => write!(formatter, "database error: {error}"),
+            Self::Catalog(error) => write!(formatter, "catalog error: {error}"),
             Self::ForeignKeysUnavailable => {
                 write!(formatter, "SQLite foreign keys could not be enabled")
             }
@@ -78,7 +82,145 @@ impl Repository {
             return Err(StorageError::RecursiveTriggersUnavailable);
         }
         migrate(&mut connection, MIGRATIONS)?;
-        Ok(Self { connection })
+        let mut repository = Self { connection };
+        repository.load_bundled()?;
+        Ok(repository)
+    }
+
+    fn load_bundled(&mut self) -> Result<(), StorageError> {
+        let catalogs: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../../catalog/bundled.json"))
+                .map_err(|error| StorageError::Catalog(error.to_string()))?;
+        for catalog in catalogs {
+            self.import_catalog(&catalog.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn import_catalog(&mut self, json: &str) -> Result<(), StorageError> {
+        let catalog = Catalog::parse(json).map_err(StorageError::Catalog)?;
+        let snapshot = serde_json::to_string(&catalog)
+            .map_err(|error| StorageError::Catalog(error.to_string()))?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut statement = transaction.prepare(
+            "SELECT snapshot FROM catalog_snapshots WHERE catalog_id = ?1 ORDER BY version",
+        )?;
+        let previous = statement
+            .query_map([&catalog.catalog_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        for stored in previous {
+            let old = Catalog::parse(&stored).map_err(StorageError::Catalog)?;
+            if old.version == catalog.version {
+                if old == catalog {
+                    return Ok(());
+                }
+                return Err(StorageError::Catalog(
+                    "immutable catalog version conflict".into(),
+                ));
+            }
+            if old.version < catalog.version {
+                catalog
+                    .validate_successor(&old)
+                    .map_err(StorageError::Catalog)?;
+            } else {
+                old.validate_successor(&catalog)
+                    .map_err(StorageError::Catalog)?;
+            }
+        }
+        transaction.execute(
+            "INSERT INTO catalog_snapshots (catalog_id, version, snapshot) VALUES (?1, ?2, ?3)",
+            params![catalog.catalog_id, catalog.version.get(), snapshot],
+        )?;
+        let id = transaction.last_insert_rowid();
+        for item in &catalog.templates {
+            transaction.execute(
+                "INSERT INTO catalog_templates VALUES (?1, ?2, ?3)",
+                params![
+                    id,
+                    item.template.template_id.0,
+                    serde_json::to_string(item)
+                        .map_err(|e| StorageError::Catalog(e.to_string()))?
+                ],
+            )?;
+        }
+        for item in &catalog.sources {
+            transaction.execute(
+                "INSERT INTO catalog_sources VALUES (?1, ?2, ?3)",
+                params![
+                    id,
+                    item.source.source_id.0,
+                    serde_json::to_string(item)
+                        .map_err(|e| StorageError::Catalog(e.to_string()))?
+                ],
+            )?;
+        }
+        for item in &catalog.components {
+            let definition = &item.definition;
+            transaction.execute(
+                "INSERT INTO catalog_components VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    id,
+                    definition.component_definition_id.0,
+                    definition.template_id.0,
+                    definition.parent_id.as_ref().map(|v| &v.0),
+                    serde_json::to_string(item)
+                        .map_err(|e| StorageError::Catalog(e.to_string()))?
+                ],
+            )?;
+        }
+        for item in &catalog.rules {
+            transaction.execute(
+                "INSERT INTO catalog_rules VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    id,
+                    item.rule_id.0,
+                    item.component_definition_id.0,
+                    item.source_id.as_ref().map(|v| &v.0),
+                    serde_json::to_string(item)
+                        .map_err(|e| StorageError::Catalog(e.to_string()))?
+                ],
+            )?;
+        }
+        for item in &catalog.templates {
+            for source in &item.source_ids {
+                transaction.execute(
+                    "INSERT INTO catalog_template_sources VALUES (?1, ?2, ?3)",
+                    params![id, item.template.template_id.0, source.0],
+                )?;
+            }
+        }
+        for item in &catalog.components {
+            for source in &item.source_ids {
+                transaction.execute(
+                    "INSERT INTO catalog_component_sources VALUES (?1, ?2, ?3)",
+                    params![id, item.definition.component_definition_id.0, source.0],
+                )?;
+            }
+        }
+        transaction.execute("INSERT INTO catalog_seals VALUES (?1)", [id])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn list_vehicle_templates(&self) -> Result<Vec<VehicleTemplate>, StorageError> {
+        let mut statement = self.connection.prepare("SELECT snapshot FROM catalog_snapshots s WHERE version = (SELECT max(version) FROM catalog_snapshots WHERE catalog_id = s.catalog_id) ORDER BY catalog_id")?;
+        let snapshots = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut templates = Vec::new();
+        for snapshot in snapshots {
+            let catalog = Catalog::parse(&snapshot?).map_err(StorageError::Catalog)?;
+            for item in &catalog.templates {
+                if catalog
+                    .production_eligible(&item.template.template_id)
+                    .is_ok()
+                {
+                    templates.push(item.template.clone());
+                }
+            }
+        }
+        Ok(templates)
     }
 
     pub fn connection(&self) -> &Connection {
