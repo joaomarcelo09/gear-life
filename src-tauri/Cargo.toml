@@ -10,3 +10,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+gear-life-domain = { path = "src/domain" }
+gear-life-repositories = { path = "src/repositories" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

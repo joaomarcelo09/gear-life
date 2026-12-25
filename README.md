@@ -17,3 +17,17 @@ Install Node.js 22.22.2+, 24.15.0+, or 26+ and npm, Rust and Cargo, and the Linu
 - `cargo check --manifest-path src-tauri/Cargo.toml` checks the native host when Linux dependencies are installed.
 
 See [architecture](docs/architecture.md) for boundaries and local-only expectations.
+
+## M1 integration status
+
+The desktop host initializes its database in the application data directory and retries initialization when the catalog is requested again. The current catalog schema contains only identifiers and has no verification or template details; therefore no entry can yet qualify as a verified template. The empty catalog is intentional until M2 adds verified snapshots.
+
+| Command | Scaffold behavior | Planned milestone |
+| --- | --- | --- |
+| `list_vehicle_templates` | Reads catalog metadata; returns no verified templates | M2 |
+| `create_vehicle`, `get_vehicle`, `list_components` | Validates requests; returns `NOT_IMPLEMENTED` | M3 |
+| `record_odometer`, `record_maintenance`, `list_maintenance_history`, `correct_record` | Validates requests; returns `NOT_IMPLEMENTED` | M3 |
+| `get_component_projection`, `get_vehicle_projections` | Validates requests; returns `NOT_IMPLEMENTED` | M4 |
+| `export_backup` | Validates request; returns `NOT_IMPLEMENTED` | M7 |
+
+Before claiming M1 complete, run the domain and repository tests using their independent manifests, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo check --manifest-path src-tauri/Cargo.toml`, `npm run typecheck`, `npm test`, and `npm run build`. In a provisioned graphical desktop, use an isolated application data directory, launch twice and verify the empty catalog persists. Also make the database inaccessible, verify the error and retry states, and confirm existing data remains intact. These desktop gates require a graphical environment and have not been verified in this worktree.
