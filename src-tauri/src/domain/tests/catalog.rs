@@ -165,7 +165,21 @@ fn activation_requires_purpose_profile_and_independent_evidence() {
     v["sources"].as_array_mut().unwrap().push(severe);
     v["rules"][1]["sourceId"] = json!("severe-schedule");
     assert!(!eligible(&v));
+    for field in ["urlOrDocumentId", "sectionOrPage"] {
+        for index in [2, 3] {
+            for whitespace in [" ", "\t"] {
+                let mut bad = v.clone();
+                let citation = bad["sources"][index]["source"][field].as_str().unwrap();
+                bad["sources"][index]["source"][field] =
+                    json!(format!("{whitespace}{citation}{whitespace}"));
+                assert!(parse(&bad).is_err());
+            }
+        }
+    }
     v["sources"][3]["source"]["sectionOrPage"] = json!("Severe schedule");
+    assert!(eligible(&v));
+    v["sources"][3]["source"]["urlOrDocumentId"] = json!("different document");
+    v["sources"][3]["source"]["sectionOrPage"] = json!("Example");
     assert!(eligible(&v));
 }
 

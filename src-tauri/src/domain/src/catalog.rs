@@ -114,6 +114,10 @@ impl Catalog {
             if !nonempty(&s.source_id.0)
                 || !nonempty(&s.title)
                 || !nonempty(&s.url_or_document_id)
+                || s.url_or_document_id != s.url_or_document_id.trim()
+                || s.section_or_page
+                    .as_deref()
+                    .is_some_and(|value| value != value.trim())
                 || !nonempty(&item.applicability)
                 || !nonempty(&item.interpretation)
                 || !nonempty(&item.limitations)
