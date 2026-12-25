@@ -280,6 +280,21 @@ fn compatible_attribute(name: &str, component: u64, kind: &str) -> bool {
     }
 }
 
+fn drawable_count(primitive: &Value, count: usize) -> bool {
+    let mode = match primitive.get("mode") {
+        Some(value) => value.as_u64(),
+        None => Some(4),
+    };
+    match mode {
+        Some(0) => count >= 1,
+        Some(1) => count >= 2 && count % 2 == 0,
+        Some(2 | 3) => count >= 2,
+        Some(4) => count >= 3 && count % 3 == 0,
+        Some(5 | 6) => count >= 3,
+        _ => false,
+    }
+}
+
 fn displayable_mesh(mesh: &Value, model: &Value, buffers: &[Vec<u8>]) -> bool {
     let Some(primitives) = mesh.get("primitives").and_then(Value::as_array) else {
         return false;
@@ -307,7 +322,7 @@ fn displayable_mesh(mesh: &Value, model: &Value, buffers: &[Vec<u8>]) -> bool {
                 return false;
             }
             match primitive.get("indices") {
-                None => true,
+                None => drawable_count(primitive, count),
                 Some(value) => {
                     let Some(accessor) = value
                         .as_u64()
@@ -339,7 +354,9 @@ fn displayable_mesh(mesh: &Value, model: &Value, buffers: &[Vec<u8>]) -> bool {
                     else {
                         return false;
                     };
-                    if !matches!(component, 5121 | 5123 | 5125) {
+                    if !matches!(component, 5121 | 5123 | 5125)
+                        || !drawable_count(primitive, index_count)
+                    {
                         return false;
                     }
                     (0..index_count).all(|i| {

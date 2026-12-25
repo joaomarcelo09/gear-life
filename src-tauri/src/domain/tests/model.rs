@@ -284,6 +284,64 @@ fn glb_payload_and_indices_are_checked() {
 }
 
 #[test]
+fn primitive_modes_require_complete_drawable_counts() {
+    let mut model: Value = serde_json::from_str(include_str!(
+        "../../../../assets/models/fixtures/illustrative.gltf"
+    ))
+    .unwrap();
+    model["buffers"][0] = json!({"uri": "mesh.bin", "byteLength": 80});
+    model["bufferViews"][0]["byteLength"] = json!(72);
+    model["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer": 0, "byteOffset": 72, "byteLength": 8}));
+    model["accessors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"bufferView": 1, "componentType": 5121, "count": 3, "type": "SCALAR"}));
+    let bytes = [0u8; 80];
+    let cases = [
+        (None, 2, false),
+        (None, 3, true),
+        (None, 4, false),
+        (Some(0), 1, true),
+        (Some(1), 1, false),
+        (Some(1), 2, true),
+        (Some(1), 3, false),
+        (Some(2), 1, false),
+        (Some(2), 3, true),
+        (Some(3), 2, true),
+        (Some(4), 6, true),
+        (Some(5), 2, false),
+        (Some(5), 4, true),
+        (Some(6), 2, false),
+        (Some(6), 4, true),
+        (Some(7), 3, false),
+    ];
+    for indexed in [false, true] {
+        for (mode, count, valid) in cases {
+            let mut case = model.clone();
+            let primitive = &mut case["meshes"][0]["primitives"][0];
+            if let Some(mode) = mode {
+                primitive["mode"] = json!(mode);
+            }
+            if indexed {
+                primitive["indices"] = json!(1);
+                case["accessors"][0]["count"] = json!(6);
+                case["accessors"][1]["count"] = json!(count);
+            } else {
+                case["accessors"][0]["count"] = json!(count);
+            }
+            assert_eq!(
+                validate_model(&case, Some(&bytes), false, &manifest()).is_ok(),
+                valid,
+                "indexed={indexed}, mode={mode:?}, count={count}"
+            );
+        }
+    }
+}
+
+#[test]
 fn exported_transform_is_validated_before_comparison() {
     let mut model: Value = serde_json::from_str(include_str!(
         "../../../../assets/models/fixtures/illustrative.gltf"
