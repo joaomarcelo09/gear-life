@@ -5,7 +5,7 @@ import App from '../src/App';
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-beforeEach(() => invoke.mockReset());
+beforeEach(() => { invoke.mockReset(); });
 
 test('renders an empty catalog after initialization', async () => {
   invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
@@ -44,4 +44,36 @@ test('creates a fictional vehicle and records a reading', async () => {
   fireEvent.change(screen.getAllByLabelText('Data da leitura')[0], { target: { value: '2024-02-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar leitura' }));
   expect(await screen.findByText(/120 km/)).toBeTruthy();
+});
+
+test('clears reading drafts when switching vehicles or cancelling', async () => {
+  const template = { templateId: 'fictional', version: 1, make: 'Fictício', model: 'Demonstração', modelYear: 2000, engine: 'Motor', body: 'Carroceria', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'DRAFT' };
+  const makeVehicle = (vehicleId: string, nickname: string) => ({ vehicle: { vehicleId, nickname, templateId: 'fictional', templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } });
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: true } : name === 'list_vehicles' ? { vehicles: [makeVehicle('v1', 'Primeiro'), makeVehicle('v2', 'Segundo')] } : { templates: [] }));
+  render(<App />);
+  const buttons = await screen.findAllByRole('button', { name: 'Registrar leitura' });
+  fireEvent.click(buttons[0]);
+  fireEvent.change(screen.getByLabelText('Data da leitura'), { target: { value: '2024-02-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '120' } });
+  fireEvent.click(buttons[1]);
+  expect(screen.getByText(/Segundo · Fictício Demonstração/)).toBeTruthy();
+  expect((screen.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
+  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '130' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+  fireEvent.click(buttons[1]);
+  expect((screen.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+});
+
+test('distinguishes production templates and shows the full selected identity', async () => {
+  const template = { templateId: 'one', version: 1, make: 'Marca', model: 'Modelo', modelYear: 2020, engine: 'Motor A', body: 'Sedã', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'VERIFIED' };
+  const other = { ...template, templateId: 'two', engine: 'Motor B', body: 'Hatch', market: 'Argentina' };
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [template, other] }));
+  render(<App />);
+  const select = await screen.findByLabelText('Modelo');
+  expect(screen.getByRole('option', { name: /Motor A · Sedã · Brasil/ })).toBeTruthy();
+  expect(screen.getByRole('option', { name: /Motor B · Hatch · Argentina/ })).toBeTruthy();
+  fireEvent.change(select, { target: { value: '1' } });
+  expect(screen.getByText('Marca Modelo 2020 · Padrão · Motor B · Hatch · Argentina', { selector: 'p' })).toBeTruthy();
 });

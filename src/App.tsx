@@ -34,40 +34,142 @@ export default function App() {
   async function create(event: FormEvent) {
     event.preventDefault();
     const template = templates[Number(selected)];
-    if (!template || !Number.isSafeInteger(Number(km)) || Number(km) < 0) { setMessage('Informe um modelo e uma quilometragem inteira válida.'); return; }
-    setBusy(true); setMessage('');
+    if (!template || !Number.isSafeInteger(Number(km)) || Number(km) < 0) {
+      setMessage('Informe um modelo e uma quilometragem inteira válida.');
+      return;
+    }
+    setBusy(true);
+    setMessage('');
     try {
       const result = await commands.createVehicle({ templateId: template.templateId, templateVersion: template.version, nickname, currentKm: Number(km), readingDate: date });
       setVehicles(items => [...items, result.vehicle]);
-      setNickname(''); setKm(''); setDate('');
-    } catch { setMessage('Não foi possível criar o veículo. Confira os dados e tente novamente.'); }
-    finally { setBusy(false); }
+      setNickname('');
+      setKm('');
+      setDate('');
+    } catch {
+      setMessage('Não foi possível criar o veículo. Confira os dados e tente novamente.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function record(event: FormEvent) {
     event.preventDefault();
-    if (!Number.isSafeInteger(Number(readingKm)) || Number(readingKm) < 0) { setMessage('Informe uma quilometragem inteira válida.'); return; }
-    setBusy(true); setMessage('');
+    if (!Number.isSafeInteger(Number(readingKm)) || Number(readingKm) < 0) {
+      setMessage('Informe uma quilometragem inteira válida.');
+      return;
+    }
+    setBusy(true);
+    setMessage('');
     try {
       const result = await commands.recordOdometer({ vehicleId: readingVehicle, readingDate, kilometres: Number(readingKm) });
       setVehicles(items => items.map(item => item.vehicle.vehicleId === readingVehicle ? result.vehicle : item));
-      setReadingVehicle(''); setReadingKm(''); setReadingDate('');
-    } catch { setMessage('Não foi possível registrar a leitura. Confira a data e a sequência de quilometragens.'); }
-    finally { setBusy(false); }
+      setReadingVehicle('');
+      setReadingKm('');
+      setReadingDate('');
+    } catch {
+      setMessage('Não foi possível registrar a leitura. Confira a data e a sequência de quilometragens.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const selectedTemplate = selected === '' ? undefined : templates[Number(selected)];
+  const activeVehicle = vehicles.find(item => item.vehicle.vehicleId === readingVehicle);
+
+  function selectReadingVehicle(vehicleId: string) {
+    setReadingVehicle(vehicleId);
+    setReadingKm('');
+    setReadingDate('');
+    setMessage('');
   }
 
   return <main className="shell">
-    <header><p className="eyebrow">GEAR LIFE</p><h1>Seu espaço automotivo</h1><p className="intro">Acompanhe seus veículos e cuidados em um só lugar.</p></header>
+    <header>
+      <p className="eyebrow">GEAR LIFE</p>
+      <h1>Seu espaço automotivo</h1>
+      <p className="intro">Acompanhe seus veículos e cuidados em um só lugar.</p>
+    </header>
     {demo && <p className="demo" role="status">Demonstração: dados fictícios, sem aplicação veicular verificada.</p>}
     {state === 'loading' && <p>Carregando dados locais...</p>}
-    {state === 'error' && <section className="empty-state"><h2>Não foi possível abrir os dados locais</h2><p>Verifique o acesso ao armazenamento e tente novamente.</p><button type="button" onClick={load}>Tentar novamente</button></section>}
-    {state === 'ready' && <>
-      <section className="empty-state"><h2>Garagem</h2>
-        {vehicles.length === 0 ? <p>Nenhum veículo cadastrado.</p> : <ul className="vehicles">{vehicles.map(item => <li key={item.vehicle.vehicleId}><h3>{item.vehicle.nickname}</h3><p>{identity(item.template, demo)}</p><p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p><button type="button" onClick={() => { setReadingVehicle(item.vehicle.vehicleId); setMessage(''); }}>Registrar leitura</button></li>)}</ul>}
+    {state === 'error' && (
+      <section className="empty-state">
+        <h2>Não foi possível abrir os dados locais</h2>
+        <p>Verifique o acesso ao armazenamento e tente novamente.</p>
+        <button type="button" onClick={load}>Tentar novamente</button>
       </section>
-      {message && <p role="alert">{message}</p>}
-      {readingVehicle && <section className="empty-state"><h2>Nova leitura</h2><form onSubmit={record}><label>Data da leitura<input type="date" required value={readingDate} onChange={e => setReadingDate(e.target.value)} /></label><label>Quilometragem<input type="number" required min="0" step="1" value={readingKm} onChange={e => setReadingKm(e.target.value)} /></label><button disabled={busy}>Salvar leitura</button><button type="button" onClick={() => setReadingVehicle('')}>Cancelar</button></form></section>}
-      <section className="empty-state">{templates.length === 0 ? <><p className="eyebrow">COMECE POR AQUI</p><h2>Nenhum modelo disponível por enquanto</h2><p>O catálogo ainda não possui modelos verificados.</p></> : <><h2>Adicionar veículo</h2><form onSubmit={create}><label>Modelo<select required value={selected} onChange={e => setSelected(e.target.value)}><option value="">Selecione</option>{templates.map((template, index) => <option key={`${template.templateId}:${template.version}`} value={index}>{demo ? identity(template, true) : `${template.make} ${template.model} ${template.modelYear} · ${template.variant}`}</option>)}</select></label><label>Apelido<input required value={nickname} onChange={e => setNickname(e.target.value)} /></label><label>Quilometragem atual<input type="number" required min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label><label>Data da leitura<input type="date" required value={date} onChange={e => setDate(e.target.value)} /></label><button disabled={busy}>Adicionar veículo</button></form></>}</section>
-    </>}
+    )}
+    {state === 'ready' && (
+      <>
+        <section className="empty-state">
+          <h2>Garagem</h2>
+          {vehicles.length === 0 ? <p>Nenhum veículo cadastrado.</p> : (
+            <ul className="vehicles">
+              {vehicles.map(item => (
+                <li key={item.vehicle.vehicleId}>
+                  <h3>{item.vehicle.nickname}</h3>
+                  <p>{identity(item.template, demo)}</p>
+                  <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
+                  <button type="button" disabled={busy} onClick={() => selectReadingVehicle(item.vehicle.vehicleId)}>Registrar leitura</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        {message && <p role="alert">{message}</p>}
+        {activeVehicle && (
+          <section className="empty-state">
+            <h2>Nova leitura</h2>
+            <p>{activeVehicle.vehicle.nickname} · {identity(activeVehicle.template, demo)}</p>
+            <form onSubmit={record}>
+              <label>Data da leitura
+                <input type="date" required value={readingDate} onChange={e => setReadingDate(e.target.value)} />
+              </label>
+              <label>Quilometragem
+                <input type="number" required min="0" step="1" value={readingKm} onChange={e => setReadingKm(e.target.value)} />
+              </label>
+              <button disabled={busy}>Salvar leitura</button>
+              <button type="button" disabled={busy} onClick={() => selectReadingVehicle('')}>Cancelar</button>
+            </form>
+          </section>
+        )}
+        <section className="empty-state">
+          {templates.length === 0 ? (
+            <>
+              <p className="eyebrow">COMECE POR AQUI</p>
+              <h2>Nenhum modelo disponível por enquanto</h2>
+              <p>O catálogo ainda não possui modelos verificados.</p>
+            </>
+          ) : (
+            <>
+              <h2>Adicionar veículo</h2>
+              <form onSubmit={create}>
+                <label>Modelo
+                  <select required value={selected} onChange={e => setSelected(e.target.value)}>
+                    <option value="">Selecione</option>
+                    {templates.map((template, index) => (
+                      <option key={`${template.templateId}:${template.version}`} value={index}>
+                        {identity(template, demo)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedTemplate && !demo && <p className="template-details">{identity(selectedTemplate)}</p>}
+                <label>Apelido
+                  <input required value={nickname} onChange={e => setNickname(e.target.value)} />
+                </label>
+                <label>Quilometragem atual
+                  <input type="number" required min="0" step="1" value={km} onChange={e => setKm(e.target.value)} />
+                </label>
+                <label>Data da leitura
+                  <input type="date" required value={date} onChange={e => setDate(e.target.value)} />
+                </label>
+                <button disabled={busy}>Adicionar veículo</button>
+              </form>
+            </>
+          )}
+        </section>
+      </>
+    )}
   </main>;
 }

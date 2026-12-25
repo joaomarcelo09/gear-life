@@ -28,3 +28,5 @@ label { display: grid; gap: 6px; }
 input, select { width: 100%; min-width: 0; padding: 10px; font: inherit; border-radius: 6px; }
 input:focus-visible, select:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
 button:disabled { opacity: .6; }
+
+.template-details { margin: 0; overflow-wrap: anywhere; }
