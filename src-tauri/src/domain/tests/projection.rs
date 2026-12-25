@@ -54,6 +54,40 @@ fn thresholds_and_partial_coverage() {
 }
 
 #[test]
+fn official_and_theoretical_threshold_labels_are_distinct() {
+    for (km, state, official, theoretical) in [
+        (
+            18000,
+            ScheduleState::DueSoon,
+            "Due soon",
+            "Approaching reference",
+        ),
+        (20000, ScheduleState::Due, "Due", "Reference reached"),
+        (
+            22000,
+            ScheduleState::Overdue,
+            "Overdue",
+            "Reference exceeded",
+        ),
+    ] {
+        let mut i = input();
+        i.rule.as_mut().unwrap().interval_months = None;
+        i.latest_reading.as_mut().unwrap().km = Kilometres::new(km).unwrap();
+        let result = project_maintenance(&i).unwrap();
+        assert_eq!(result.projection.schedule_state, state);
+        assert_eq!(result.label, official);
+
+        i.rule = None;
+        i.source = None;
+        i.baselines[0].purpose = BaselinePurpose::Installation;
+        i.user_reference = Some(serde_json::from_value(json!({"referenceId":"u","vehicleComponentId":"c","lifespanKm":10000,"createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap());
+        let result = project_maintenance(&i).unwrap();
+        assert_eq!(result.projection.schedule_state, state);
+        assert_eq!(result.label, theoretical);
+    }
+}
+
+#[test]
 fn calendar_clamps_and_governs_and_is_deterministic() {
     let mut i = input();
     let first = project_maintenance(&i).unwrap();
@@ -337,6 +371,18 @@ fn baselines_use_available_ordering_and_reject_conflicts() {
     i.baselines[0].km = None;
     i.baselines[0].date = Some(CivilDate::parse("2024-03-01").unwrap());
     i.baselines[1].date = None;
+    assert!(project_maintenance(&i).is_err());
+}
+
+#[test]
+fn equal_mileage_with_missing_date_is_rejected_in_both_orders() {
+    let mut i = input();
+    let mut undated = i.baselines[0].clone();
+    undated.date = None;
+    undated.baseline_id = serde_json::from_value(json!("other")).unwrap();
+    i.baselines.push(undated);
+    assert!(project_maintenance(&i).is_err());
+    i.baselines.reverse();
     assert!(project_maintenance(&i).is_err());
 }
 

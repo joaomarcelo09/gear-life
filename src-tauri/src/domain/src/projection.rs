@@ -80,6 +80,24 @@ fn compare_baselines(a: &EffectiveBaseline, b: &EffectiveBaseline) -> DomainResu
             "baseline",
             "Baseline date and mileage contradict each other",
         )),
+        (Some(Ordering::Equal), Some(Ordering::Equal)) if a == b => Ok(Ordering::Equal),
+        (Some(Ordering::Equal), Some(Ordering::Equal)) => {
+            if let (Some(a), Some(b)) = (&a.declaration, &b.declaration) {
+                let mut same = a.clone();
+                same.purpose = b.purpose;
+                if same == *b && a.purpose != b.purpose {
+                    return Ok(if a.purpose == BaselinePurpose::Service {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    });
+                }
+            }
+            Err(invalid("baseline", "Baseline ordering cannot be resolved"))
+        }
+        (Some(Ordering::Equal), None) | (None, Some(Ordering::Equal)) if a != b => {
+            Err(invalid("baseline", "Baseline ordering cannot be resolved"))
+        }
         (Some(Ordering::Equal), Some(order)) | (Some(order), Some(Ordering::Equal)) => Ok(order),
         (Some(order), _) | (_, Some(order)) => Ok(order),
         _ => Err(invalid("baseline", "Baseline ordering cannot be resolved")),
@@ -427,7 +445,14 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
         ScheduleState::Overdue => ("Reference exceeded", "red"),
         ScheduleState::InspectionRequired => ("Inspection required", "amber"),
     };
-    let label = if strategy == Strategy::Inspection {
+    let label = if strategy == Strategy::OfficialInterval {
+        match state {
+            ScheduleState::DueSoon => "Due soon",
+            ScheduleState::Due => "Due",
+            ScheduleState::Overdue => "Overdue",
+            _ => label,
+        }
+    } else if strategy == Strategy::Inspection {
         match state {
             ScheduleState::NotDue => "Inspection not due",
             ScheduleState::DueSoon => "Inspection approaching",
