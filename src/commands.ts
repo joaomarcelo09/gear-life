@@ -8,7 +8,7 @@ export type IpcError = { code: string; field: string | null; message: string };
 export type VehicleTemplate = { templateId: string; version: number; make: string; model: string; modelYear: number; engine: string; body: string; market: string; variant: string; assetId: string | null; reviewStatus: 'DRAFT' | 'VERIFIED' | 'REJECTED' };
 export type Vehicle = { vehicleId: string; nickname: string; templateId: string; templateVersion: number; usageProfile: UsageProfile | null; createdAt: string; revision: number };
 export type ComponentCounts = { total: number; tracked: number; due: number; unknown: number };
-export type VehicleSummary = { vehicle: Vehicle; latestKm: number; readingDate: string; componentCounts: ComponentCounts };
+export type VehicleSummary = { vehicle: Vehicle; template: VehicleTemplate; latestKm: number; readingDate: string; componentCounts: ComponentCounts };
 export type Component = { vehicleComponentId: string; vehicleId: string; componentDefinitionId: string; templateVersion: number };
 export type ComponentDefinition = { componentDefinitionId: string; templateId: string; templateVersion: number; parentId: string | null; system: string; displayName: string; position: string | null; meshIds: string[]; applicability: string };
 export type Reading = { readingId: string; vehicleId: string; readingDate: string; km: number; createdAt: string; revision: number };
@@ -23,6 +23,8 @@ export type ProjectionService = { action: MaintenanceAction; serviceDate: string
 export type Projection = { vehicleComponentId: string; asOfDate: string; trackingState: 'UNKNOWN' | 'ESTIMATED' | 'TRACKED'; scheduleState: 'UNKNOWN' | 'NOT_DUE' | 'DUE_SOON' | 'DUE' | 'OVERDUE' | 'INSPECTION_REQUIRED'; strategy: Strategy; baseline: Baseline | null; reference: ReferenceRule | null; userReference: { referenceId: string; vehicleComponentId: string; lifespanKm: number; createdAt: string; revision: number } | null; source: Source | null; latestReading: Reading | null; latestService: ProjectionService | null; latestInspection: ProjectionService | null; progress: number | null; distanceRemainingKm: number | null; daysRemaining: number | null; dueDate: string | null; partialCoverage: boolean };
 export type ReplacementValues = { nickname: string; usageProfile: UsageProfile | null } | { readingDate: string; km: number } | { serviceDate: string; km: number; costCents: number | null; notes: string | null; evidenceReference: string | null } | { vehicleComponentId: string; type: ActionType; findings: string | null; baselinePrecision: Precision; ruleId: string | null; ruleVersion: number | null } | { purpose: 'INSTALLATION' | 'SERVICE'; date: string | null; km: number | null; precision: Precision; origin: 'USER_DECLARATION' | 'MAINTENANCE_ACTION' } | { lifespanKm: number };
 export type Contracts = {
+  environment: [{}, { demo: boolean }];
+  list_vehicles: [{}, { vehicles: VehicleSummary[] }];
   list_vehicle_templates: [{}, { templates: VehicleTemplate[] }];
   create_vehicle: [{ templateId: string; templateVersion: number; nickname: string; currentKm: number; readingDate: string; usageProfile?: UsageProfile | null }, { vehicle: VehicleSummary }];
   get_vehicle: [{ vehicleId: string }, { vehicle: VehicleSummary }];
@@ -41,6 +43,8 @@ function call<K extends keyof Contracts>(name: K, request: Contracts[K][0]): Pro
 }
 
 export const commands = {
+  environment: (request: Contracts['environment'][0]) => call('environment', request),
+  listVehicles: (request: Contracts['list_vehicles'][0]) => call('list_vehicles', request),
   listVehicleTemplates: (request: Contracts['list_vehicle_templates'][0]) => call('list_vehicle_templates', request),
   createVehicle: (request: Contracts['create_vehicle'][0]) => call('create_vehicle', request),
   getVehicle: (request: Contracts['get_vehicle'][0]) => call('get_vehicle', request),

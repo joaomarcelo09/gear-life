@@ -1,3 +1,5 @@
+mod garage;
+
 use std::fmt;
 use std::path::Path;
 
@@ -8,6 +10,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/001_catalog_versions.sql"),
     include_str!("../../../migrations/002_catalog_entries.sql"),
     include_str!("../../../migrations/003_catalog_snapshots.sql"),
+    include_str!("../../../migrations/004_garage.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -16,6 +19,9 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 pub enum StorageError {
     Sqlite(rusqlite::Error),
     Catalog(String),
+    NotFound,
+    UnsupportedTemplate,
+    ChronologyConflict,
     ForeignKeysUnavailable,
     RecursiveTriggersUnavailable,
     UnsupportedSchema { found: u32, supported: u32 },
@@ -26,6 +32,9 @@ impl fmt::Display for StorageError {
         match self {
             Self::Sqlite(error) => write!(formatter, "database error: {error}"),
             Self::Catalog(error) => write!(formatter, "catalog error: {error}"),
+            Self::NotFound => write!(formatter, "record not found"),
+            Self::UnsupportedTemplate => write!(formatter, "unsupported template"),
+            Self::ChronologyConflict => write!(formatter, "contradictory reading"),
             Self::ForeignKeysUnavailable => {
                 write!(formatter, "SQLite foreign keys could not be enabled")
             }

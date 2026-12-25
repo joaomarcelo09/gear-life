@@ -4,15 +4,20 @@ use tauri::Manager;
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            let path = app
-                .path()
-                .app_data_dir()
-                .ok()
-                .map(|dir| dir.join("gear-life.sqlite3"));
-            app.manage(Database::new(path));
+            let demo = std::env::args().any(|arg| arg == "--demo");
+            let path = app.path().app_data_dir().ok().map(|dir| {
+                if demo {
+                    dir.join("demonstracao").join("gear-life-demo.sqlite3")
+                } else {
+                    dir.join("gear-life.sqlite3")
+                }
+            });
+            app.manage(Database::with_demo(path, demo));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            environment,
+            list_vehicles,
             list_vehicle_templates,
             create_vehicle,
             get_vehicle,

@@ -338,6 +338,7 @@ model!(ComponentCounts {
 });
 model!(VehicleSummary {
     vehicle: Vehicle,
+    template: VehicleTemplate,
     latest_km: Kilometres,
     reading_date: CivilDate,
     component_counts: ComponentCounts
@@ -359,6 +360,8 @@ model!(HistoryTotals {
     events_with_cost: u64
 });
 
+model!(ListVehiclesRequest {});
+model!(ListVehiclesResponse { vehicles: Vec<VehicleSummary> });
 model!(ListVehicleTemplatesRequest {});
 model!(ListVehicleTemplatesResponse { templates: Vec<VehicleTemplate> });
 model!(CreateVehicleRequest { template_id: TemplateId, template_version: Version, nickname: String, current_km: Kilometres, reading_date: CivilDate, usage_profile: Option<UsageProfile> });
