@@ -1,0 +1,527 @@
+use chrono::{Months, NaiveDate};
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+
+use crate::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectionInput {
+    pub as_of_date: CivilDate,
+    pub component: VehicleComponent,
+    pub definition: ComponentDefinition,
+    pub usage_profile: UsageProfile,
+    pub rule: Option<ReferenceRule>,
+    pub source: Option<Source>,
+    pub latest_reading: Option<OdometerReading>,
+    pub actions: Vec<ProjectionService>,
+    pub baselines: Vec<BaselineDeclaration>,
+    pub user_reference: Option<UserReference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveBaseline {
+    pub date: Option<CivilDate>,
+    pub km: Option<Kilometres>,
+    pub precision: BaselinePrecision,
+    pub declaration: Option<BaselineDeclaration>,
+    pub action: Option<ProjectionService>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceProjection {
+    pub projection: Projection,
+    pub schedule_baseline: Option<EffectiveBaseline>,
+    pub installation_baseline: Option<EffectiveBaseline>,
+    pub distance_progress: Option<f64>,
+    pub calendar_progress: Option<f64>,
+    pub bar_progress: Option<f64>,
+    pub label: String,
+    pub color: String,
+    pub mileage_is_stale: bool,
+    pub evidence_class: EvidenceClass,
+}
+
+fn invalid(field: &str, message: &str) -> DomainError {
+    error(ErrorCode::InvalidValue, field, message)
+}
+
+fn date(value: &CivilDate) -> NaiveDate {
+    NaiveDate::parse_from_str(value.as_str(), "%Y-%m-%d").expect("validated civil date")
+}
+
+fn action_baseline(action: &ProjectionService) -> EffectiveBaseline {
+    EffectiveBaseline {
+        date: Some(action.service_date.clone()),
+        km: Some(action.km),
+        precision: action.action.baseline_precision,
+        declaration: None,
+        action: Some(action.clone()),
+    }
+}
+
+fn declaration_baseline(baseline: &BaselineDeclaration) -> EffectiveBaseline {
+    EffectiveBaseline {
+        date: baseline.date.clone(),
+        km: baseline.km,
+        precision: baseline.precision,
+        declaration: Some(baseline.clone()),
+        action: None,
+    }
+}
+
+fn compare_baselines(a: &EffectiveBaseline, b: &EffectiveBaseline) -> DomainResult<Ordering> {
+    let dates = a.date.as_ref().zip(b.date.as_ref()).map(|(a, b)| a.cmp(b));
+    let mileage = a.km.zip(b.km).map(|(a, b)| a.cmp(&b));
+    match (dates, mileage) {
+        (Some(Ordering::Less), Some(Ordering::Greater))
+        | (Some(Ordering::Greater), Some(Ordering::Less)) => Err(invalid(
+            "baseline",
+            "Baseline date and mileage contradict each other",
+        )),
+        (Some(Ordering::Equal), Some(Ordering::Equal)) if a == b => Ok(Ordering::Equal),
+        (Some(Ordering::Equal), Some(Ordering::Equal)) => {
+            if let (Some(a), Some(b)) = (&a.declaration, &b.declaration) {
+                let mut same = a.clone();
+                same.purpose = b.purpose;
+                if same == *b && a.purpose != b.purpose {
+                    return Ok(if a.purpose == BaselinePurpose::Service {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    });
+                }
+            }
+            Err(invalid("baseline", "Baseline ordering cannot be resolved"))
+        }
+        (Some(Ordering::Equal), None) | (None, Some(Ordering::Equal)) if a != b => {
+            Err(invalid("baseline", "Baseline ordering cannot be resolved"))
+        }
+        (Some(Ordering::Equal), Some(order)) | (Some(order), Some(Ordering::Equal)) => Ok(order),
+        (Some(order), _) | (_, Some(order)) => Ok(order),
+        _ => Err(invalid("baseline", "Baseline ordering cannot be resolved")),
+    }
+}
+
+fn choose_baseline(
+    input: &ProjectionInput,
+    purpose: BaselinePurpose,
+    resets: &[ActionType],
+) -> DomainResult<Option<EffectiveBaseline>> {
+    let candidates: Vec<_> = input
+        .baselines
+        .iter()
+        .filter(|b| {
+            b.purpose == purpose
+                || (purpose == BaselinePurpose::Service
+                    && b.purpose == BaselinePurpose::Installation)
+        })
+        .map(declaration_baseline)
+        .chain(
+            input
+                .actions
+                .iter()
+                .filter(|a| resets.contains(&a.action.r#type))
+                .map(action_baseline),
+        )
+        .collect();
+    let mut selected: Option<EffectiveBaseline> = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        for other in &candidates[..index] {
+            compare_baselines(candidate, other)?;
+        }
+        if let Some(current) = &selected {
+            if compare_baselines(candidate, current)? == Ordering::Greater {
+                selected = Some(candidate.clone());
+            }
+        } else {
+            selected = Some(candidate.clone());
+        }
+    }
+    Ok(selected)
+}
+
+fn supported_evidence(input: &ProjectionInput, rule: &ReferenceRule) -> bool {
+    let class_matches = matches!(
+        (rule.strategy, rule.evidence_class),
+        (Strategy::OfficialInterval, EvidenceClass::Official)
+            | (
+                Strategy::TheoreticalLifespan,
+                EvidenceClass::TechnicalEstimate
+            )
+            | (Strategy::Inspection, EvidenceClass::Official)
+    );
+    class_matches
+        && rule.review_status == ReviewStatus::Verified
+        && input.source.as_ref().is_some_and(|source| {
+            rule.source_id.as_ref() == Some(&source.source_id)
+                && source.evidence_class == rule.evidence_class
+                && source.review_status == ReviewStatus::Verified
+        })
+}
+
+fn validate(input: &ProjectionInput) -> DomainResult<()> {
+    if input.component.component_definition_id != input.definition.component_definition_id
+        || input.component.template_version != input.definition.template_version
+    {
+        return Err(invalid(
+            "component",
+            "Component and definition do not match",
+        ));
+    }
+    if let Some(rule) = &input.rule {
+        if rule.component_definition_id != input.definition.component_definition_id
+            || rule.usage_profile != input.usage_profile
+        {
+            return Err(invalid(
+                "rule",
+                "Rule does not apply to the component and usage profile",
+            ));
+        }
+        if matches!(rule.strategy, Strategy::OfficialInterval)
+            && rule.interval_km.is_none()
+            && rule.interval_months.is_none()
+        {
+            return Err(invalid(
+                "rule",
+                "Official interval requires a distance or calendar interval",
+            ));
+        }
+        if rule.strategy == Strategy::TheoreticalLifespan && rule.interval_months.is_some() {
+            return Err(invalid("rule", "Theoretical lifespan must be a distance"));
+        }
+        if let Some(source) = &input.source {
+            if rule.source_id.as_ref() != Some(&source.source_id)
+                || rule.evidence_class != source.evidence_class
+            {
+                return Err(invalid("source", "Source does not match rule"));
+            }
+        }
+    } else if input.source.is_some() {
+        return Err(invalid("source", "Source requires a rule"));
+    }
+    if let Some(reference) = &input.user_reference {
+        if reference.vehicle_component_id != input.component.vehicle_component_id {
+            return Err(invalid(
+                "userReference",
+                "Reference belongs to another component",
+            ));
+        }
+    }
+    if let Some(reading) = &input.latest_reading {
+        if reading.vehicle_id != input.component.vehicle_id
+            || reading.reading_date > input.as_of_date
+        {
+            return Err(invalid(
+                "latestReading",
+                "Reading does not apply at the evaluation date",
+            ));
+        }
+    }
+    for baseline in &input.baselines {
+        baseline.validate()?;
+        if baseline.vehicle_component_id != input.component.vehicle_component_id
+            || baseline
+                .date
+                .as_ref()
+                .is_some_and(|d| *d > input.as_of_date)
+        {
+            return Err(invalid(
+                "baseline",
+                "Baseline does not apply at the evaluation date",
+            ));
+        }
+    }
+    for baseline in &input.baselines {
+        if let (Some(day), Some(km)) = (&baseline.date, baseline.km) {
+            if let Some(reading) = &input.latest_reading {
+                if (day <= &reading.reading_date && km > reading.km)
+                    || (day > &reading.reading_date && km < reading.km)
+                {
+                    return Err(invalid(
+                        "baseline",
+                        "Baseline mileage contradicts the reading",
+                    ));
+                }
+            }
+            for action in &input.actions {
+                if (day <= &action.service_date && km > action.km)
+                    || (day > &action.service_date && km < action.km)
+                {
+                    return Err(invalid(
+                        "baseline",
+                        "Baseline mileage contradicts an action",
+                    ));
+                }
+            }
+        }
+    }
+    let mut previous: Option<&ProjectionService> = None;
+    for action in &input.actions {
+        if action.action.vehicle_component_id != input.component.vehicle_component_id
+            || action.service_date > input.as_of_date
+            || action.action.rule_id.is_some() != action.action.rule_version.is_some()
+        {
+            return Err(invalid(
+                "actions",
+                "Action does not apply at the evaluation date",
+            ));
+        }
+        if let Some(prior) = previous {
+            if action.service_date < prior.service_date || action.km < prior.km {
+                return Err(invalid(
+                    "actions",
+                    "Actions must be ordered by date and mileage",
+                ));
+            }
+        }
+        if let Some(reading) = &input.latest_reading {
+            if (action.service_date <= reading.reading_date && action.km > reading.km)
+                || (action.service_date > reading.reading_date && action.km < reading.km)
+            {
+                return Err(invalid("actions", "Action mileage contradicts the reading"));
+            }
+        }
+        previous = Some(action);
+    }
+    Ok(())
+}
+
+fn tracking(baseline: Option<&EffectiveBaseline>) -> TrackingState {
+    match baseline.map(|b| b.precision) {
+        Some(BaselinePrecision::Exact) => TrackingState::Tracked,
+        Some(BaselinePrecision::Approximate) => TrackingState::Estimated,
+        _ => TrackingState::Unknown,
+    }
+}
+
+fn classify(
+    progress: Option<f64>,
+    partial: bool,
+    inspection_without_interval: bool,
+) -> ScheduleState {
+    if inspection_without_interval {
+        return ScheduleState::InspectionRequired;
+    }
+    match progress {
+        Some(p) if p > 1.0 => ScheduleState::Overdue,
+        Some(1.0) => ScheduleState::Due,
+        _ if partial => ScheduleState::Unknown,
+        Some(p) if p >= 0.8 => ScheduleState::DueSoon,
+        Some(_) => ScheduleState::NotDue,
+        None => ScheduleState::Unknown,
+    }
+}
+
+pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceProjection> {
+    validate(input)?;
+    let rule = input.rule.as_ref();
+    let strategy = rule
+        .map(|r| r.strategy)
+        .unwrap_or(if input.user_reference.is_some() {
+            Strategy::TheoreticalLifespan
+        } else {
+            Strategy::Unknown
+        });
+    let installation_resets: Vec<_> = rule
+        .into_iter()
+        .flat_map(|r| r.reset_actions.iter().copied())
+        .filter(|action| *action == ActionType::Replacement)
+        .collect();
+    let installation = choose_baseline(input, BaselinePurpose::Installation, &installation_resets)?;
+    let schedule = match strategy {
+        Strategy::TheoreticalLifespan => installation.clone(),
+        Strategy::OfficialInterval | Strategy::Inspection => choose_baseline(
+            input,
+            BaselinePurpose::Service,
+            rule.map(|r| r.reset_actions.as_slice()).unwrap_or(&[]),
+        )?,
+        Strategy::Unknown => {
+            choose_baseline(input, BaselinePurpose::Service, &[])?.or_else(|| installation.clone())
+        }
+    };
+    let supported = rule.is_some_and(|r| supported_evidence(input, r));
+    if matches!(
+        strategy,
+        Strategy::OfficialInterval | Strategy::TheoreticalLifespan
+    ) && !(strategy == Strategy::TheoreticalLifespan && input.user_reference.is_some())
+        && rule.is_some_and(|r| r.interval_km.is_some() || r.interval_months.is_some())
+        && !supported
+    {
+        return Err(invalid(
+            "rule",
+            "Numerical rule requires verified matching evidence",
+        ));
+    }
+    let interval_km = match strategy {
+        Strategy::TheoreticalLifespan => input
+            .user_reference
+            .as_ref()
+            .map(|r| r.lifespan_km)
+            .or_else(|| rule.and_then(|r| r.interval_km)),
+        Strategy::OfficialInterval => rule.and_then(|r| r.interval_km),
+        Strategy::Inspection => rule.filter(|_| supported).and_then(|r| r.interval_km),
+        Strategy::Unknown => None,
+    };
+    let interval_months = match strategy {
+        Strategy::OfficialInterval => rule.and_then(|r| r.interval_months),
+        Strategy::Inspection => rule.filter(|_| supported).and_then(|r| r.interval_months),
+        _ => None,
+    };
+    let mut distance_progress = None;
+    let mut distance_remaining = None;
+    if let (Some(interval), Some(base), Some(reading)) = (
+        interval_km,
+        schedule.as_ref().and_then(|b| b.km),
+        input.latest_reading.as_ref(),
+    ) {
+        let reading_precedes_baseline = schedule
+            .as_ref()
+            .and_then(|b| b.date.as_ref())
+            .is_some_and(|d| reading.reading_date < *d);
+        if reading_precedes_baseline {
+            if reading.km > base {
+                return Err(invalid(
+                    "latestReading",
+                    "Reading contradicts the schedule baseline",
+                ));
+            }
+        } else {
+            if reading.km < base {
+                return Err(invalid(
+                    "latestReading",
+                    "Reading precedes the schedule mileage",
+                ));
+            }
+            let elapsed = reading.km.get() - base.get();
+            distance_progress = Some(elapsed as f64 / interval.get() as f64);
+            distance_remaining = Some(SignedKilometres::new(
+                interval.get() as i64 - elapsed as i64,
+            )?);
+        }
+    }
+    let mut calendar_progress = None;
+    let mut due_date = None;
+    let mut days_remaining = None;
+    if let (Some(months), Some(base)) = (
+        interval_months,
+        schedule.as_ref().and_then(|b| b.date.as_ref()),
+    ) {
+        let months = u32::try_from(months.get())
+            .map_err(|_| invalid("intervalMonths", "Calendar interval is too large"))?;
+        let start = date(base);
+        let end = start
+            .checked_add_months(Months::new(months))
+            .ok_or_else(|| invalid("intervalMonths", "Due date is outside the supported range"))?;
+        let end_civil = CivilDate::parse(&end.format("%Y-%m-%d").to_string())?;
+        let elapsed = date(&input.as_of_date)
+            .signed_duration_since(start)
+            .num_days();
+        calendar_progress =
+            Some(elapsed as f64 / end.signed_duration_since(start).num_days() as f64);
+        days_remaining = Some(
+            end.signed_duration_since(date(&input.as_of_date))
+                .num_days(),
+        );
+        due_date = Some(end_civil);
+    }
+    let partial = (interval_km.is_some() && distance_progress.is_none())
+        || (interval_months.is_some() && calendar_progress.is_none());
+    let progress = match (distance_progress, calendar_progress) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    let state = classify(
+        progress,
+        partial,
+        strategy == Strategy::Inspection && interval_km.is_none() && interval_months.is_none(),
+    );
+    let (label, color) = match state {
+        ScheduleState::Unknown => ("Unknown", "gray"),
+        ScheduleState::NotDue => ("Not due", "green"),
+        ScheduleState::DueSoon => ("Approaching reference", "amber"),
+        ScheduleState::Due => ("Reference reached", "red"),
+        ScheduleState::Overdue => ("Reference exceeded", "red"),
+        ScheduleState::InspectionRequired => ("Inspection required", "amber"),
+    };
+    let label = if strategy == Strategy::OfficialInterval {
+        match state {
+            ScheduleState::DueSoon => "Due soon",
+            ScheduleState::Due => "Due",
+            ScheduleState::Overdue => "Overdue",
+            _ => label,
+        }
+    } else if strategy == Strategy::Inspection {
+        match state {
+            ScheduleState::NotDue => "Inspection not due",
+            ScheduleState::DueSoon => "Inspection approaching",
+            ScheduleState::Due => "Inspection due",
+            ScheduleState::Overdue => "Inspection overdue",
+            _ => label,
+        }
+    } else {
+        label
+    };
+    let visible_progress = if strategy == Strategy::Inspection {
+        None
+    } else {
+        progress
+    };
+    let visible_distance = if strategy == Strategy::Inspection {
+        None
+    } else {
+        distance_progress
+    };
+    let visible_calendar = if strategy == Strategy::Inspection {
+        None
+    } else {
+        calendar_progress
+    };
+    let evidence_class =
+        if strategy == Strategy::TheoreticalLifespan && input.user_reference.is_some() {
+            EvidenceClass::UserAssumption
+        } else {
+            rule.map(|r| r.evidence_class)
+                .unwrap_or(EvidenceClass::Unknown)
+        };
+    let projection = Projection {
+        vehicle_component_id: input.component.vehicle_component_id.clone(),
+        as_of_date: input.as_of_date.clone(),
+        tracking_state: tracking(schedule.as_ref().or(installation.as_ref())),
+        schedule_state: state,
+        strategy,
+        baseline: schedule.as_ref().and_then(|b| b.declaration.clone()),
+        reference: input.rule.clone(),
+        user_reference: input.user_reference.clone(),
+        source: input.source.clone(),
+        latest_reading: input.latest_reading.clone(),
+        latest_service: input.actions.last().cloned(),
+        latest_inspection: input
+            .actions
+            .iter()
+            .rev()
+            .find(|a| a.action.r#type == ActionType::Inspection)
+            .cloned(),
+        progress: visible_progress.map(|p| p * 100.0),
+        distance_remaining_km: distance_remaining,
+        days_remaining,
+        due_date,
+        partial_coverage: partial,
+    };
+    Ok(MaintenanceProjection {
+        projection,
+        schedule_baseline: schedule,
+        installation_baseline: installation,
+        distance_progress: visible_distance.map(|p| p * 100.0),
+        calendar_progress: visible_calendar.map(|p| p * 100.0),
+        bar_progress: visible_progress.map(|p| (p * 100.0).clamp(0.0, 100.0)),
+        label: label.to_owned(),
+        color: color.to_owned(),
+        mileage_is_stale: input
+            .latest_reading
+            .as_ref()
+            .is_some_and(|r| r.reading_date < input.as_of_date),
+        evidence_class,
+    })
+}
