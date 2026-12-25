@@ -30,3 +30,8 @@ input:focus-visible, select:focus-visible { outline: 3px solid #7cd5bf; outline-
 button:disabled { opacity: .6; }
 
 .template-details { margin: 0; overflow-wrap: anywhere; }
+
+fieldset { display: grid; gap: 12px; min-width: 0; border: 1px solid #546a74; border-radius: 8px; padding: 12px; }
+textarea { width: 100%; min-height: 70px; padding: 10px; font: inherit; }
+textarea:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
