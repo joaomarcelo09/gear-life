@@ -72,11 +72,15 @@ test('audit renders free text literally, including inherited property names', as
 });
 
 test('blank mileage is rejected and a committed correction is closed when refresh fails', async () => {
-  let garageCalls = 0;
+  let correctionSaved = false;
   desktop(() => Promise.resolve(records('v1')));
   const original = invoke.getMockImplementation()!;
   invoke.mockImplementation((name: string, p: any) => {
-    if (name === 'list_vehicles' && ++garageCalls > 1) return Promise.reject({ code: 'STORAGE_ERROR' });
+    if (name === 'list_vehicles' && correctionSaved) return Promise.reject({ code: 'STORAGE_ERROR' });
+    if (name === 'correct_record') return original(name, p).then((result: unknown) => {
+      correctionSaved = true;
+      return result;
+    });
     return original(name, p);
   });
   fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
