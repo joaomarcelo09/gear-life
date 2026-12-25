@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Projections } from './Projections';
 import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
 import { CorrectionEditor, CorrectionHistory, labels, type Editor } from './CorrectionDetails';
 import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
@@ -14,6 +15,8 @@ export default function App() {
   const [vehicles, setVehicles] = useState<VehicleSummary[]>([]);
   const [demo, setDemo] = useState(false);
   const [selected, setSelected] = useState('');
+  const [usageProfile, setUsageProfile] = useState<'NORMAL' | 'SEVERE' | ''>('');
+  const [projectionVehicle, setProjectionVehicle] = useState('');
   const [nickname, setNickname] = useState('');
   const [km, setKm] = useState('');
   const [date, setDate] = useState('');
@@ -33,6 +36,7 @@ export default function App() {
   const currentRequest = useRef(0);
   const currentVehicle = useRef('');
   async function openRecords(vehicleId: string) {
+    setProjectionVehicle(current => current === vehicleId ? current : '');
     const request = ++currentRequest.current;
     currentVehicle.current = vehicleId;
     setReadingVehicle(vehicleId);
@@ -60,6 +64,7 @@ export default function App() {
     setRecords(data);
     setHistory(events.entries);
     setComponents(componentData.components);
+    setRefreshVersion(value => value + 1);
   }
 
   async function retryRefresh(vehicleId: string) {
@@ -98,6 +103,7 @@ export default function App() {
     setBusy(true);
     try {
       await commands.correctRecord({ entityType: editing.entityType, entityId: editing.entityId, expectedRevision: editing.expectedRevision, replacementValues: values as ReplacementValues, reason });
+      setRefreshVersion(value => value + 1);
       if (currentVehicle.current === readingVehicle) {
         setEditing(null);
         setRecords(null);
@@ -140,11 +146,12 @@ export default function App() {
     setBusy(true);
     setMessage('');
     try {
-      const result = await commands.createVehicle({ templateId: template.templateId, templateVersion: template.version, nickname, currentKm: Number(km), readingDate: date });
+      const result = await commands.createVehicle({ templateId: template.templateId, templateVersion: template.version, nickname, currentKm: Number(km), readingDate: date, usageProfile: usageProfile || null });
       setVehicles(items => [...items, result.vehicle]);
       setNickname('');
       setKm('');
       setDate('');
+      setUsageProfile('');
     } catch {
       setMessage('Não foi possível criar o veículo. Confira os dados e tente novamente.');
     } finally {
@@ -163,6 +170,7 @@ export default function App() {
     try {
       const result = await commands.recordOdometer({ vehicleId: readingVehicle, readingDate, kilometres: Number(readingKm) });
       setVehicles(items => items.map(item => item.vehicle.vehicleId === readingVehicle ? result.vehicle : item));
+      setRefreshVersion(value => value + 1);
       setReadingVehicle('');
       setReadingKm('');
       setReadingDate('');
@@ -177,6 +185,7 @@ export default function App() {
   const activeVehicle = vehicles.find(item => item.vehicle.vehicleId === readingVehicle);
 
   function selectReadingVehicle(vehicleId: string) {
+    setProjectionVehicle(current => current === vehicleId ? current : '');
     currentRequest.current++;
     currentVehicle.current = vehicleId;
     setRecords(null);
@@ -233,7 +242,9 @@ export default function App() {
                 <li key={item.vehicle.vehicleId}>
                   <h3>{item.vehicle.nickname}</h3>
                   <p>{identity(item.template, demo)}</p>
+                  <p>Uso fixado: {item.vehicle.usageProfile === 'NORMAL' ? 'Normal' : item.vehicle.usageProfile === 'SEVERE' ? 'Severo' : 'Não informado'}</p>
                   <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
+                  <button type="button" onClick={() => { if (readingVehicle && readingVehicle !== item.vehicle.vehicleId) selectReadingVehicle(''); setProjectionVehicle(item.vehicle.vehicleId); }}>Ver referências</button>
                   <button type="button" disabled={busy} onClick={() => selectReadingVehicle(item.vehicle.vehicleId)}>Registrar leitura</button>
                   <button type="button" disabled={busy} onClick={() => openRecords(item.vehicle.vehicleId)}>Registros e correções</button>
                 </li>
@@ -241,6 +252,7 @@ export default function App() {
             </ul>
           )}
         </section>
+        {projectionVehicle && vehicles.some(item => item.vehicle.vehicleId === projectionVehicle) && <Projections key={projectionVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === projectionVehicle)!} demo={demo} refreshVersion={refreshVersion} onClose={() => setProjectionVehicle('')} />}
         {message && <p role="alert">{message}</p>}
         {activeVehicle && !showRecords && (
           <section className="empty-state">
@@ -294,6 +306,11 @@ export default function App() {
                   </select>
                 </label>
                 {selectedTemplate && !demo && <p className="template-details">{identity(selectedTemplate)}</p>}
+                <label>Perfil de uso
+                  <select required value={usageProfile} onChange={e => setUsageProfile(e.target.value as 'NORMAL' | 'SEVERE' | '')}>
+                    <option value="">Selecione</option><option value="NORMAL">Normal</option><option value="SEVERE">Severo</option>
+                  </select>
+                </label>
                 <label>Apelido
                   <input required value={nickname} onChange={e => setNickname(e.target.value)} />
                 </label>

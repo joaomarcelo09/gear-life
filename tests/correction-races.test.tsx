@@ -161,7 +161,7 @@ test('retry after a saved maintenance refreshes garage without another write', a
   failRefresh = false;
   fireEvent.click(screen.getByRole('button', { name: 'Atualizar registros' }));
   await screen.findByText(/120 km/);
-  expect(screen.queryByText(/Manutenção salva, mas não foi possível atualizar/)).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/Manutenção salva, mas não foi possível atualizar/)).toBeNull());
   expect(screen.getByText('Manutenção salva.')).toBeTruthy();
   expect(invoke.mock.calls.filter(([name]) => name === 'record_maintenance')).toHaveLength(1);
 });
