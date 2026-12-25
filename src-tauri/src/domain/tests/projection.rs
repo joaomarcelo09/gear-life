@@ -1,0 +1,204 @@
+use gear_life_domain::*;
+use serde_json::json;
+
+fn input() -> ProjectionInput {
+    let component = serde_json::from_value(json!({"vehicleComponentId":"c","vehicleId":"v","componentDefinitionId":"d","templateVersion":1})).unwrap();
+    let definition = serde_json::from_value(json!({"componentDefinitionId":"d","templateId":"t","templateVersion":1,"parentId":null,"system":"engine","displayName":"Component","position":null,"meshIds":[],"applicability":"all"})).unwrap();
+    let rule = serde_json::from_value(json!({"ruleId":"r","version":1,"componentDefinitionId":"d","strategy":"OFFICIAL_INTERVAL","intervalKm":10000,"intervalMonths":12,"resetActions":["FLUID_CHANGE"],"usageProfile":"NORMAL","sourceId":null,"evidenceClass":"OFFICIAL","reviewStatus":"VERIFIED","conditions":null})).unwrap();
+    let baseline = serde_json::from_value(json!({"baselineId":"b","vehicleComponentId":"c","purpose":"SERVICE","date":"2024-01-31","km":10000,"precision":"EXACT","origin":"USER_DECLARATION","createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap();
+    let reading = serde_json::from_value(json!({"readingId":"o","vehicleId":"v","readingDate":"2024-03-31","km":12000,"createdAt":"2024-03-31T00:00:00Z","revision":1})).unwrap();
+    ProjectionInput {
+        as_of_date: CivilDate::parse("2024-03-31").unwrap(),
+        component,
+        definition,
+        usage_profile: UsageProfile::Normal,
+        rule: Some(rule),
+        source: None,
+        latest_reading: Some(reading),
+        actions: vec![],
+        baselines: vec![baseline],
+        user_reference: None,
+    }
+}
+
+fn action(kind: &str, day: &str, km: u64) -> ProjectionService {
+    serde_json::from_value(json!({"action":{"actionId":"a","eventId":"e","vehicleComponentId":"c","type":kind,"findings":"observed","baselinePrecision":"EXACT","ruleId":"old","ruleVersion":1},"serviceDate":day,"km":km})).unwrap()
+}
+
+#[test]
+fn thresholds_and_partial_coverage() {
+    let mut i = input();
+    i.rule.as_mut().unwrap().interval_months = None;
+    for (km, state) in [
+        (17999, ScheduleState::NotDue),
+        (18000, ScheduleState::DueSoon),
+        (20000, ScheduleState::Due),
+        (20001, ScheduleState::Overdue),
+    ] {
+        i.latest_reading.as_mut().unwrap().km = Kilometres::new(km).unwrap();
+        assert_eq!(
+            project_maintenance(&i).unwrap().projection.schedule_state,
+            state
+        );
+    }
+    i.rule.as_mut().unwrap().interval_months = Some(IntervalMonths::new(12).unwrap());
+    i.baselines[0].date = None;
+    let result = project_maintenance(&i).unwrap();
+    assert!(result.projection.partial_coverage);
+    assert_eq!(result.projection.schedule_state, ScheduleState::Overdue);
+    i.latest_reading.as_mut().unwrap().km = Kilometres::new(12000).unwrap();
+    assert_eq!(
+        project_maintenance(&i).unwrap().projection.schedule_state,
+        ScheduleState::Unknown
+    );
+}
+
+#[test]
+fn calendar_clamps_and_governs_and_is_deterministic() {
+    let mut i = input();
+    let first = project_maintenance(&i).unwrap();
+    assert_eq!(first.distance_progress, Some(20.0));
+    assert_eq!(first.projection.due_date.unwrap().as_str(), "2025-01-31");
+    assert_eq!(
+        project_maintenance(&i).unwrap(),
+        project_maintenance(&i).unwrap()
+    );
+    i.rule.as_mut().unwrap().interval_months = Some(IntervalMonths::new(1).unwrap());
+    let result = project_maintenance(&i).unwrap();
+    assert_eq!(result.projection.due_date.unwrap().as_str(), "2024-02-29");
+    assert_eq!(result.projection.schedule_state, ScheduleState::Overdue);
+    assert!(result.calendar_progress.unwrap() > result.distance_progress.unwrap());
+    i.as_of_date = CivilDate::parse("2024-04-01").unwrap();
+    assert!(
+        project_maintenance(&i).unwrap().calendar_progress.unwrap()
+            > result.calendar_progress.unwrap()
+    );
+}
+
+#[test]
+fn resets_and_inspection_preserve_installation() {
+    let mut i = input();
+    let mut installation = i.baselines[0].clone();
+    installation.purpose = BaselinePurpose::Installation;
+    i.baselines.push(installation);
+    i.actions.push(action("INSPECTION", "2024-02-15", 11000));
+    i.actions.push(action("FLUID_CHANGE", "2024-03-01", 11500));
+    let result = project_maintenance(&i).unwrap();
+    assert_eq!(result.schedule_baseline.unwrap().km.unwrap().get(), 11500);
+    assert_eq!(
+        result.installation_baseline.unwrap().km.unwrap().get(),
+        10000
+    );
+    assert_eq!(
+        result
+            .projection
+            .latest_inspection
+            .unwrap()
+            .action
+            .findings
+            .as_deref(),
+        Some("observed")
+    );
+    i.rule.as_mut().unwrap().strategy = Strategy::Inspection;
+    i.rule.as_mut().unwrap().review_status = ReviewStatus::Draft;
+    let result = project_maintenance(&i).unwrap();
+    assert_eq!(
+        result.projection.schedule_state,
+        ScheduleState::InspectionRequired
+    );
+    assert_eq!(result.projection.progress, None);
+}
+
+#[test]
+fn theoretical_unknown_and_invalid_inputs() {
+    let mut i = input();
+    i.rule = None;
+    i.baselines[0].purpose = BaselinePurpose::Installation;
+    i.baselines[0].precision = BaselinePrecision::Approximate;
+    i.user_reference = Some(serde_json::from_value(json!({"referenceId":"u","vehicleComponentId":"c","lifespanKm":2000,"createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap());
+    let result = project_maintenance(&i).unwrap();
+    assert_eq!(result.projection.schedule_state, ScheduleState::Due);
+    assert_eq!(result.projection.tracking_state, TrackingState::Estimated);
+    assert_eq!(result.evidence_class, EvidenceClass::UserAssumption);
+    i.user_reference = None;
+    assert_eq!(
+        project_maintenance(&i).unwrap().projection.schedule_state,
+        ScheduleState::Unknown
+    );
+    i.baselines.clear();
+    assert_eq!(
+        project_maintenance(&i).unwrap().projection.tracking_state,
+        TrackingState::Unknown
+    );
+    i = input();
+    i.latest_reading.as_mut().unwrap().km = Kilometres::new(9999).unwrap();
+    assert!(project_maintenance(&i).is_err());
+    i = input();
+    i.usage_profile = UsageProfile::Severe;
+    assert!(project_maintenance(&i).is_err());
+    assert!(IntervalKm::new(0).is_err());
+}
+
+#[test]
+fn profiles_templates_and_month_ends_are_data_driven() {
+    for (start, expected) in [
+        ("2023-01-31", "2023-02-28"),
+        ("2024-01-31", "2024-02-29"),
+        ("2024-04-30", "2024-05-30"),
+    ] {
+        let mut i = input();
+        i.baselines[0].date = Some(CivilDate::parse(start).unwrap());
+        i.as_of_date = CivilDate::parse("2024-06-01").unwrap();
+        i.latest_reading = None;
+        i.rule.as_mut().unwrap().interval_months = Some(IntervalMonths::new(1).unwrap());
+        assert_eq!(
+            project_maintenance(&i)
+                .unwrap()
+                .projection
+                .due_date
+                .unwrap()
+                .as_str(),
+            expected
+        );
+    }
+    let mut i = input();
+    i.definition.template_id = TemplateId("second".into());
+    i.definition.component_definition_id = ComponentDefinitionId("other".into());
+    i.component.component_definition_id = ComponentDefinitionId("other".into());
+    i.rule.as_mut().unwrap().component_definition_id = ComponentDefinitionId("other".into());
+    i.rule.as_mut().unwrap().usage_profile = UsageProfile::Severe;
+    i.usage_profile = UsageProfile::Severe;
+    assert_eq!(
+        project_maintenance(&i).unwrap().distance_progress,
+        Some(20.0)
+    );
+}
+
+#[test]
+fn sourced_inspection_schedule_has_next_date_without_wear_percentage() {
+    let mut i = input();
+    let rule = i.rule.as_mut().unwrap();
+    rule.strategy = Strategy::Inspection;
+    rule.reset_actions = vec![ActionType::Inspection];
+    rule.source_id = Some(SourceId("s".into()));
+    i.source = Some(serde_json::from_value(json!({"sourceId":"s","title":"Synthetic manual","urlOrDocumentId":"synthetic","sectionOrPage":null,"variant":null,"conditions":null,"retrievedOn":"2024-01-01","evidenceClass":"OFFICIAL","reviewStatus":"VERIFIED","notes":null})).unwrap());
+    i.actions.push(action("INSPECTION", "2024-02-15", 11000));
+    let result = project_maintenance(&i).unwrap();
+    assert_eq!(result.projection.due_date.unwrap().as_str(), "2025-02-15");
+    assert_eq!(result.projection.schedule_state, ScheduleState::NotDue);
+    assert_eq!(result.label, "Inspection not due");
+    assert_eq!(result.projection.progress, None);
+    assert_eq!(result.distance_progress, None);
+    assert_eq!(result.calendar_progress, None);
+    assert_eq!(result.bar_progress, None);
+    assert_eq!(
+        result
+            .projection
+            .latest_inspection
+            .unwrap()
+            .action
+            .findings
+            .as_deref(),
+        Some("observed")
+    );
+}
