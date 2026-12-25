@@ -204,6 +204,7 @@ impl Repository {
             revision,
             data: mut prior,
         } = read_record(&tx, request)?;
+        let conflicts = super::projection::projection_conflicts(&tx, &vehicle)?;
         if revision != request.expected_revision.get() {
             return Err(StorageError::RevisionConflict);
         }
@@ -272,7 +273,7 @@ impl Repository {
         if conflict {
             return Err(StorageError::ChronologyConflict);
         }
-        super::projection::validate_vehicle(&tx, &vehicle)?;
+        super::projection::validate_vehicle(&tx, &vehicle, &conflicts)?;
         let audit_id = id(&tx)?;
         let now = timestamp(&tx)?;
         tx.execute(

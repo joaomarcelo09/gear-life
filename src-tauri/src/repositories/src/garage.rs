@@ -219,6 +219,7 @@ impl Repository {
         request: &RecordOdometerRequest,
     ) -> Result<(OdometerReading, VehicleSummary), StorageError> {
         let transaction = self.connection.transaction()?;
+        let prior = super::projection::projection_conflicts(&transaction, &request.vehicle_id.0)?;
         summary(&transaction, &request.vehicle_id.0)?;
         super::maintenance::validate_chronology(
             &transaction,
@@ -241,7 +242,7 @@ impl Repository {
         let reading = parse(
             json!({"readingId":reading_id,"vehicleId":request.vehicle_id.0,"readingDate":request.reading_date,"km":request.kilometres,"createdAt":now,"revision":0}),
         )?;
-        super::projection::validate_vehicle(&transaction, &request.vehicle_id.0)?;
+        super::projection::validate_vehicle(&transaction, &request.vehicle_id.0, &prior)?;
         let vehicle = summary(&transaction, &request.vehicle_id.0)?;
         transaction.commit()?;
         Ok((reading, vehicle))

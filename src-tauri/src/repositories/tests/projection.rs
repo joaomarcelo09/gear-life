@@ -202,6 +202,8 @@ fn unsupported_numerical_evidence_does_not_hide_other_components() {
     let mut repository = Repository::open_in_memory().unwrap();
     repository.import_catalog(&catalog.to_string()).unwrap();
     let (vehicle, components) = create(&mut repository, "NORMAL");
+    repository.declare_baseline(&request(json!({"vehicleComponentId":components[0],"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"APPROXIMATE"}))).unwrap();
+    repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":100,"actions":[{"vehicleComponentId":components[0],"type":"INSPECTION"}]}))).unwrap();
     let results = repository
         .vehicle_projections(&vehicle, &date("2024-02-01"))
         .unwrap();
@@ -210,6 +212,9 @@ fn unsupported_numerical_evidence_does_not_hide_other_components() {
         .component_projection(&components[0], &date("2024-02-01"))
         .unwrap();
     assert_eq!(uncertain.schedule_state, ScheduleState::Unknown);
+    assert_eq!(uncertain.tracking_state, TrackingState::Estimated);
+    assert!(uncertain.latest_service.is_some());
+    assert!(uncertain.latest_inspection.is_some());
     assert!(uncertain.progress.is_none());
     let supported = repository
         .component_projection(&components[1], &date("2024-02-01"))
@@ -315,4 +320,95 @@ fn kilometre_only_baselines_are_validated_against_effective_observations() {
             .unwrap(),
         projection
     );
+}
+
+#[test]
+fn dated_baseline_can_precede_same_day_observation() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    repository.declare_baseline(&request(json!({"vehicleComponentId":components[1],"purpose":"SERVICE","date":"2024-02-01","km":50,"precision":"EXACT"}))).unwrap();
+    repository
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-02-01","kilometres":150}),
+        ))
+        .unwrap();
+    assert_eq!(
+        repository
+            .component_projection(&components[1], &date("2024-02-01"))
+            .unwrap()
+            .progress,
+        Some(10.0)
+    );
+}
+
+#[test]
+fn future_kilometre_only_baseline_preserves_historical_evidence() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    let component = &components[1];
+    repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":100,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}))).unwrap();
+    repository
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-03-01","kilometres":200}),
+        ))
+        .unwrap();
+    repository.declare_baseline(&request(json!({"vehicleComponentId":component,"purpose":"SERVICE","date":null,"km":150,"precision":"APPROXIMATE"}))).unwrap();
+    for day in ["2024-02-01", "2024-03-01"] {
+        let single = repository
+            .component_projection(component, &date(day))
+            .unwrap();
+        assert!(single.reference.is_some());
+        assert!(single.source.is_some());
+        assert!(single.latest_service.is_some());
+        assert_eq!(
+            single.progress,
+            if day == "2024-02-01" { None } else { Some(5.0) }
+        );
+        let bulk = repository
+            .vehicle_projections(&vehicle, &date(day))
+            .unwrap();
+        assert_eq!(
+            bulk.projections
+                .iter()
+                .find(|p| p.vehicle_component_id.0 == *component)
+                .unwrap(),
+            &single
+        );
+    }
+}
+
+#[test]
+fn upgraded_ambiguous_history_does_not_block_independent_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sqlite");
+    let mut repository = Repository::open(&path).unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    let event: RecordMaintenanceResponse = repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":components[1],"type":"REPLACEMENT"}]}))).unwrap();
+    let mut action = serde_json::to_value(&event.actions[0]).unwrap();
+    action["actionId"] = json!("legacy-action");
+    repository.connection().execute("INSERT INTO maintenance_actions (id,event_id,component_id,action_type,snapshot_id,rule_id,data,revision) SELECT 'legacy-action',event_id,component_id,action_type,snapshot_id,rule_id,?1,revision FROM maintenance_actions WHERE id=?2", rusqlite::params![action.to_string(), event.actions[0].action_id.0]).unwrap();
+    repository
+        .connection()
+        .execute_batch(
+            "DROP TABLE user_references; DROP TABLE baseline_declarations; PRAGMA user_version=6;",
+        )
+        .unwrap();
+    drop(repository);
+    let mut repository = Repository::open(&path).unwrap();
+    repository.declare_baseline(&request(json!({"vehicleComponentId":components[0],"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"APPROXIMATE"}))).unwrap();
+    repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-04-01","kilometres":250,"actions":[{"vehicleComponentId":components[0],"type":"INSPECTION"}]}))).unwrap();
+    repository
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-05-01","kilometres":300}),
+        ))
+        .unwrap();
+    assert!(repository
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-06-01","kilometres":100})
+        ))
+        .is_err());
+    assert!(repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":components[1],"type":"REPLACEMENT"}]}))).is_err());
 }

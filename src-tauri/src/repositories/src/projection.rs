@@ -109,22 +109,67 @@ fn calculate(
         value.rule = None;
         value.source = None;
     }
+    if let Some(reading) = &value.latest_reading {
+        value.baselines.retain(|baseline| {
+            baseline.date.is_some() || baseline.km.is_none_or(|km| km <= reading.km)
+        });
+    }
     match project_maintenance(&value) {
         Ok(result) => Ok(result.projection),
         Err(_) => {
             value.rule = None;
             value.source = None;
             value.user_reference = None;
-            value.baselines.clear();
-            value.actions.clear();
-            project_maintenance(&value)
-                .map(|result| result.projection)
-                .map_err(|e| StorageError::Catalog(e.message))
+            match project_maintenance(&value) {
+                Ok(result) => Ok(result.projection),
+                Err(_) => {
+                    value.baselines.clear();
+                    value.actions.clear();
+                    project_maintenance(&value)
+                        .map(|result| result.projection)
+                        .map_err(|e| StorageError::Catalog(e.message))
+                }
+            }
         }
     }
 }
 
-pub(super) fn validate_vehicle(connection: &Connection, vehicle: &str) -> Result<(), StorageError> {
+type ProjectionConflicts =
+    std::collections::HashMap<String, (Vec<ProjectionService>, Vec<BaselineDeclaration>)>;
+
+pub(super) fn projection_conflicts(
+    connection: &Connection,
+    vehicle: &str,
+) -> Result<ProjectionConflicts, StorageError> {
+    let mut statement =
+        connection.prepare("SELECT id FROM vehicle_components WHERE vehicle_id=?1 ORDER BY id")?;
+    let ids = statement
+        .query_map([vehicle], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let date = CivilDate::parse("9999-01-01").map_err(|e| StorageError::Catalog(e.message))?;
+    let mut conflicts = std::collections::HashMap::new();
+    for component in ids {
+        let mut value = input(connection, &component, &date)?;
+        value.latest_reading = None;
+        if let Some(rule) = &mut value.rule {
+            rule.strategy = Strategy::Inspection;
+            rule.interval_km = None;
+            rule.interval_months = None;
+        }
+        value.source = None;
+        value.user_reference = None;
+        if project_maintenance(&value).is_err() {
+            conflicts.insert(component, (value.actions, value.baselines));
+        }
+    }
+    Ok(conflicts)
+}
+
+pub(super) fn validate_vehicle(
+    connection: &Connection,
+    vehicle: &str,
+    prior: &ProjectionConflicts,
+) -> Result<(), StorageError> {
     let mut statement =
         connection.prepare("SELECT id FROM vehicle_components WHERE vehicle_id=?1 ORDER BY id")?;
     let ids = statement
@@ -132,7 +177,7 @@ pub(super) fn validate_vehicle(connection: &Connection, vehicle: &str) -> Result
         .collect::<Result<Vec<_>, _>>()?;
     let date = CivilDate::parse("9999-01-01").map_err(|e| StorageError::Catalog(e.message))?;
     for component in ids {
-        let mut value = input(connection, &component, &date)?;
+        let value = input(connection, &component, &date)?;
         for baseline in &value.baselines {
             baseline
                 .validate()
@@ -145,22 +190,20 @@ pub(super) fn validate_vehicle(connection: &Connection, vehicle: &str) -> Result
                 }
             }
             if let (Some(day), Some(km)) = (&baseline.date, baseline.km) {
-                super::maintenance::validate_chronology(
-                    connection,
-                    vehicle,
-                    day.as_str(),
-                    km.get(),
+                let conflict: bool = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1) WHERE (date < ?2 AND km > ?3) OR (date >= ?2 AND km < ?3))",
+                    params![vehicle, day.as_str(), km.get()], |r| r.get(0),
                 )?;
+                if conflict {
+                    return Err(StorageError::ChronologyConflict);
+                }
             }
         }
-        if let Some(rule) = &mut value.rule {
-            rule.strategy = Strategy::Inspection;
-            rule.interval_km = None;
-            rule.interval_months = None;
+    }
+    for (component, conflict) in projection_conflicts(connection, vehicle)? {
+        if prior.get(&component) != Some(&conflict) {
+            return Err(StorageError::InvalidAction);
         }
-        value.source = None;
-        value.user_reference = None;
-        project_maintenance(&value).map_err(|_| StorageError::InvalidAction)?;
     }
     Ok(())
 }
@@ -243,6 +286,7 @@ impl Repository {
             )
             .optional()?
             .ok_or(StorageError::NotFound)?;
+        let prior = projection_conflicts(&tx, &vehicle)?;
         let baseline: BaselineDeclaration = parse(
             json!({"baselineId":id(&tx)?,"vehicleComponentId":request.vehicle_component_id,"purpose":request.purpose,"date":request.date,"km":request.km,"precision":request.precision,"origin":"USER_DECLARATION","createdAt":timestamp(&tx)?,"revision":0}),
         )?;
@@ -258,7 +302,7 @@ impl Repository {
                     .map_err(|e| StorageError::Catalog(e.to_string()))?
             ],
         )?;
-        validate_vehicle(&tx, &vehicle)?;
+        validate_vehicle(&tx, &vehicle, &prior)?;
         tx.commit()?;
         Ok(baseline)
     }
