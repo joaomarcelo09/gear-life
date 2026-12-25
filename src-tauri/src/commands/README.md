@@ -1,3 +1,3 @@
 # Commands
 
-This directory is reserved for future Tauri command adapters. The scaffold exposes no application commands.
+Tauri command adapters validate requests and map failures to structured IPC errors.

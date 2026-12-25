@@ -1,0 +1,55 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export type UsageProfile = 'NORMAL' | 'SEVERE' | 'UNKNOWN';
+export type ActionType = 'REPLACEMENT' | 'FLUID_CHANGE' | 'INSPECTION' | 'REPAIR' | 'LUBRICATION';
+export type EntityType = 'VEHICLE' | 'ODOMETER_READING' | 'MAINTENANCE_EVENT' | 'MAINTENANCE_ACTION' | 'BASELINE_DECLARATION' | 'USER_REFERENCE';
+export type Precision = 'EXACT' | 'APPROXIMATE' | 'UNKNOWN';
+export type IpcError = { code: string; field: string | null; message: string };
+export type VehicleTemplate = { templateId: string; version: number; make: string; model: string; modelYear: number; engine: string; body: string; market: string; variant: string; assetId: string | null; reviewStatus: 'DRAFT' | 'VERIFIED' | 'REJECTED' };
+export type Vehicle = { vehicleId: string; nickname: string; templateId: string; templateVersion: number; usageProfile: UsageProfile | null; createdAt: string; revision: number };
+export type ComponentCounts = { total: number; tracked: number; due: number; unknown: number };
+export type VehicleSummary = { vehicle: Vehicle; latestKm: number; readingDate: string; componentCounts: ComponentCounts };
+export type Component = { vehicleComponentId: string; vehicleId: string; componentDefinitionId: string; templateVersion: number };
+export type ComponentDefinition = { componentDefinitionId: string; templateId: string; templateVersion: number; parentId: string | null; system: string; displayName: string; position: string | null; meshIds: string[]; applicability: string };
+export type Reading = { readingId: string; vehicleId: string; readingDate: string; km: number; createdAt: string; revision: number };
+export type MaintenanceEvent = { eventId: string; vehicleId: string; serviceDate: string; km: number; costCents: number | null; notes: string | null; evidenceReference: string | null; createdAt: string; revision: number };
+export type MaintenanceAction = { actionId: string; eventId: string; vehicleComponentId: string; type: ActionType; findings: string | null; baselinePrecision: Precision; ruleId: string | null; ruleVersion: number | null };
+export type Baseline = { baselineId: string; vehicleComponentId: string; purpose: 'INSTALLATION' | 'SERVICE'; date: string | null; km: number | null; precision: Precision; origin: 'USER_DECLARATION' | 'MAINTENANCE_ACTION'; createdAt: string; revision: number };
+export type ReferenceRule = { ruleId: string; version: number; componentDefinitionId: string; strategy: Strategy; intervalKm: number | null; intervalMonths: number | null; resetActions: ActionType[]; usageProfile: UsageProfile; sourceId: string | null; evidenceClass: EvidenceClass; reviewStatus: 'DRAFT' | 'VERIFIED' | 'REJECTED'; conditions: string | null };
+export type EvidenceClass = 'OFFICIAL' | 'TECHNICAL_ESTIMATE' | 'USER_ASSUMPTION' | 'UNKNOWN';
+export type Strategy = 'OFFICIAL_INTERVAL' | 'THEORETICAL_LIFESPAN' | 'INSPECTION' | 'UNKNOWN';
+export type Source = { sourceId: string; title: string; urlOrDocumentId: string; sectionOrPage: string | null; variant: string | null; conditions: string | null; retrievedOn: string; evidenceClass: EvidenceClass; reviewStatus: 'DRAFT' | 'VERIFIED' | 'REJECTED'; notes: string | null };
+export type ProjectionService = { action: MaintenanceAction; serviceDate: string; km: number };
+export type Projection = { vehicleComponentId: string; asOfDate: string; trackingState: 'UNKNOWN' | 'ESTIMATED' | 'TRACKED'; scheduleState: 'UNKNOWN' | 'NOT_DUE' | 'DUE_SOON' | 'DUE' | 'OVERDUE' | 'INSPECTION_REQUIRED'; strategy: Strategy; baseline: Baseline | null; reference: ReferenceRule | null; userReference: { referenceId: string; vehicleComponentId: string; lifespanKm: number; createdAt: string; revision: number } | null; source: Source | null; latestReading: Reading | null; latestService: ProjectionService | null; latestInspection: ProjectionService | null; progress: number | null; distanceRemainingKm: number | null; daysRemaining: number | null; dueDate: string | null; partialCoverage: boolean };
+export type ReplacementValues = { nickname: string; usageProfile: UsageProfile | null } | { readingDate: string; km: number } | { serviceDate: string; km: number; costCents: number | null; notes: string | null; evidenceReference: string | null } | { vehicleComponentId: string; type: ActionType; findings: string | null; baselinePrecision: Precision; ruleId: string | null; ruleVersion: number | null } | { purpose: 'INSTALLATION' | 'SERVICE'; date: string | null; km: number | null; precision: Precision; origin: 'USER_DECLARATION' | 'MAINTENANCE_ACTION' } | { lifespanKm: number };
+export type Contracts = {
+  list_vehicle_templates: [{}, { templates: VehicleTemplate[] }];
+  create_vehicle: [{ templateId: string; templateVersion: number; nickname: string; currentKm: number; readingDate: string; usageProfile?: UsageProfile | null }, { vehicle: VehicleSummary }];
+  get_vehicle: [{ vehicleId: string }, { vehicle: VehicleSummary }];
+  list_components: [{ vehicleId: string; system?: string | null; search?: string | null }, { components: { component: Component; definition: ComponentDefinition }[] }];
+  get_component_projection: [{ vehicleComponentId: string; asOfDate?: string | null }, { projection: Projection }];
+  get_vehicle_projections: [{ vehicleId: string; asOfDate?: string | null }, { projections: Projection[]; counts: ComponentCounts }];
+  record_odometer: [{ vehicleId: string; readingDate: string; kilometres: number }, { reading: Reading; vehicle: VehicleSummary }];
+  record_maintenance: [{ vehicleId: string; serviceDate: string; kilometres: number; costCents?: number | null; notes?: string | null; evidenceReference?: string | null; actions: { vehicleComponentId: string; type: ActionType; findings?: string | null }[] }, { event: MaintenanceEvent; actions: MaintenanceAction[]; affectedComponentIds: string[] }];
+  list_maintenance_history: [{ vehicleId: string; componentId?: string | null; actionType?: ActionType | null; fromDate?: string | null; toDate?: string | null; pagination?: { offset: number; limit: number } | null }, { entries: { event: MaintenanceEvent; actions: MaintenanceAction[] }[]; totals: { eventCount: number; costCents: number; eventsWithCost: number } }];
+  correct_record: [{ entityType: EntityType; entityId: string; expectedRevision: number; replacementValues: ReplacementValues; reason: string }, { revision: number; auditId: string; affectedEntityIds: string[] }];
+  export_backup: [{ destination: string }, { destination: string; schemaVersion: number; exportedAt: string }];
+};
+
+function call<K extends keyof Contracts>(name: K, request: Contracts[K][0]): Promise<Contracts[K][1]> {
+  return invoke(name, { request });
+}
+
+export const commands = {
+  listVehicleTemplates: (request: Contracts['list_vehicle_templates'][0]) => call('list_vehicle_templates', request),
+  createVehicle: (request: Contracts['create_vehicle'][0]) => call('create_vehicle', request),
+  getVehicle: (request: Contracts['get_vehicle'][0]) => call('get_vehicle', request),
+  listComponents: (request: Contracts['list_components'][0]) => call('list_components', request),
+  getComponentProjection: (request: Contracts['get_component_projection'][0]) => call('get_component_projection', request),
+  getVehicleProjections: (request: Contracts['get_vehicle_projections'][0]) => call('get_vehicle_projections', request),
+  recordOdometer: (request: Contracts['record_odometer'][0]) => call('record_odometer', request),
+  recordMaintenance: (request: Contracts['record_maintenance'][0]) => call('record_maintenance', request),
+  listMaintenanceHistory: (request: Contracts['list_maintenance_history'][0]) => call('list_maintenance_history', request),
+  correctRecord: (request: Contracts['correct_record'][0]) => call('correct_record', request),
+  exportBackup: (request: Contracts['export_backup'][0]) => call('export_backup', request),
+};

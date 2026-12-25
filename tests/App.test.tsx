@@ -1,10 +1,22 @@
-import { render, screen } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, test, vi } from 'vitest';
 import App from '../src/App';
 
-test('renders the empty shell without vehicle records', () => {
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+
+beforeEach(() => invoke.mockReset());
+
+test('renders an empty catalog after initialization', async () => {
+  invoke.mockResolvedValue({ templates: [] });
   render(<App />);
-  expect(screen.getByRole('heading', { name: 'Nenhum veículo por enquanto' })).toBeTruthy();
-  expect(screen.getByText(/está sendo preparado/)).toBeTruthy();
-  expect(screen.queryByRole('list')).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'Nenhum modelo disponível por enquanto' })).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith('list_vehicle_templates', { request: {} });
+});
+
+test('shows a failure and retries initialization', async () => {
+  invoke.mockRejectedValueOnce({ code: 'STORAGE_ERROR', field: null, message: 'error' }).mockResolvedValueOnce({ templates: [] });
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }));
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Nenhum modelo disponível por enquanto' })).toBeTruthy());
 });
