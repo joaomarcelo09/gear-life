@@ -14,6 +14,7 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 pub enum StorageError {
     Sqlite(rusqlite::Error),
     ForeignKeysUnavailable,
+    RecursiveTriggersUnavailable,
     UnsupportedSchema { found: u32, supported: u32 },
 }
 
@@ -23,6 +24,9 @@ impl fmt::Display for StorageError {
             Self::Sqlite(error) => write!(formatter, "database error: {error}"),
             Self::ForeignKeysUnavailable => {
                 write!(formatter, "SQLite foreign keys could not be enabled")
+            }
+            Self::RecursiveTriggersUnavailable => {
+                write!(formatter, "SQLite recursive triggers could not be enabled")
             }
             Self::UnsupportedSchema { found, supported } => write!(
                 formatter,
@@ -66,6 +70,12 @@ impl Repository {
             connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
         if !enabled {
             return Err(StorageError::ForeignKeysUnavailable);
+        }
+        connection.pragma_update(None, "recursive_triggers", true)?;
+        let enabled: bool =
+            connection.pragma_query_value(None, "recursive_triggers", |row| row.get(0))?;
+        if !enabled {
+            return Err(StorageError::RecursiveTriggersUnavailable);
         }
         migrate(&mut connection, MIGRATIONS)?;
         Ok(Self { connection })

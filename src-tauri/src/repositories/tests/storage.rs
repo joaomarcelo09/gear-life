@@ -22,6 +22,38 @@ fn assert_foreign_keys(repository: &Repository) {
     assert_eq!(violations, 0);
 }
 
+fn assert_catalog_versions_immutable(repository: &Repository) {
+    let connection = repository.connection();
+    let enabled: bool = connection
+        .pragma_query_value(None, "recursive_triggers", |row| row.get(0))
+        .unwrap();
+    assert!(enabled);
+    for statement in [
+        "INSERT OR REPLACE INTO catalog_versions VALUES (1, 'changed', '2026-01-01')",
+        "INSERT OR REPLACE INTO catalog_versions VALUES (1, 'v1', '2026-02-01')",
+        "INSERT OR REPLACE INTO catalog_versions VALUES (2, 'v1', '2026-02-01')",
+    ] {
+        assert!(connection.execute(statement, []).is_err());
+    }
+    let metadata: (i64, String, String) = connection
+        .query_row(
+            "SELECT id, version, created_at FROM catalog_versions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(metadata, (1, "v1".into(), "2026-01-01".into()));
+    let reference: (i64, String) = connection
+        .query_row(
+            "SELECT catalog_version_id, external_id FROM catalog_entries",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(reference, (1, "item".into()));
+    assert_foreign_keys(repository);
+}
+
 #[test]
 fn fresh_memory_databases_enable_foreign_keys() {
     for _ in 0..2 {
@@ -32,6 +64,18 @@ fn fresh_memory_databases_enable_foreign_keys() {
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
         assert_foreign_keys(&repository);
+        repository
+            .connection()
+            .execute(
+                "INSERT INTO catalog_versions VALUES (1, 'v1', '2026-01-01')",
+                [],
+            )
+            .unwrap();
+        repository
+            .connection()
+            .execute("INSERT INTO catalog_entries VALUES (1, 1, 'item')", [])
+            .unwrap();
+        assert_catalog_versions_immutable(&repository);
     }
 }
 
@@ -52,10 +96,12 @@ fn committed_records_survive_reopening_and_initialization() {
                 Ok(())
             })
             .unwrap();
+        assert_catalog_versions_immutable(&repository);
     }
     for _ in 0..2 {
         let repository = Repository::open(&path).unwrap();
         assert_foreign_keys(&repository);
+        assert_catalog_versions_immutable(&repository);
         let count: u32 = repository.connection().query_row("SELECT count(*) FROM catalog_entries WHERE catalog_version_id = 1 AND external_id = 'item'", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 1);
         assert!(repository
