@@ -124,6 +124,7 @@ impl Repository {
             }
             actions.push(action);
         }
+        super::projection::validate_vehicle(&transaction, &request.vehicle_id.0)?;
         transaction.commit()?;
         Ok(RecordMaintenanceResponse {
             event,

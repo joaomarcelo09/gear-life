@@ -1,0 +1,318 @@
+use gear_life_domain::*;
+use gear_life_repositories::Repository;
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+fn request<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+fn date(value: &str) -> CivilDate {
+    CivilDate::parse(value).unwrap()
+}
+
+fn catalog() -> Value {
+    let mut value: Value =
+        serde_json::from_str(include_str!("../../../fixtures/demo.json")).unwrap();
+    let source = |id: &str, profile: &str| {
+        json!({
+            "source":{"sourceId":id,"title":"Test","urlOrDocumentId":id,"sectionOrPage":null,"variant":null,"conditions":null,"retrievedOn":"2024-01-01","evidenceClass":"OFFICIAL","reviewStatus":"VERIFIED","notes":null},
+            "provenance":"SYNTHETIC","purpose":"OFFICIAL_SCHEDULE",
+            "vehicle":{"make":"Fictício","model":"Demonstração","modelYear":2000,"engine":"Example","body":"Example","market":"Example","variant":"Example"},
+            "componentId":"synthetic-component","usageProfile":profile,"publisher":null,"applicability":"Example","interpretation":"Example","limitations":"Test"
+        })
+    };
+    value["sources"] = json!([
+        source("normal-source", "NORMAL"),
+        source("severe-source", "SEVERE")
+    ]);
+    for (index, interval, source) in [(0, 1000, "normal-source"), (1, 500, "severe-source")] {
+        let rule = &mut value["rules"][index];
+        rule["strategy"] = json!("OFFICIAL_INTERVAL");
+        rule["intervalKm"] = json!(interval);
+        rule["resetActions"] = json!(["REPLACEMENT"]);
+        rule["sourceId"] = json!(source);
+        rule["evidenceClass"] = json!("OFFICIAL");
+        rule["reviewStatus"] = json!("VERIFIED");
+    }
+    let mut component = value["components"][0].clone();
+    component["definition"]["componentDefinitionId"] = json!("second-component");
+    value["components"].as_array_mut().unwrap().push(component);
+    value
+}
+
+fn create(repository: &mut Repository, profile: &str) -> (String, Vec<String>) {
+    let vehicle = repository.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-02-01","usageProfile":profile})), true).unwrap().vehicle.vehicle_id.0;
+    let components = repository
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap()
+        .into_iter()
+        .map(|c| c.component.vehicle_component_id.0)
+        .collect();
+    (vehicle, components)
+}
+
+#[test]
+fn projections_follow_history_corrections_and_pinned_snapshot_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projection.sqlite");
+    let mut repository = Repository::open(&path).unwrap();
+    let mut catalog = catalog();
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "SEVERE");
+    let component = &components[1];
+    assert!(repository
+        .set_user_reference(&request(
+            json!({"vehicleComponentId":component,"lifespanKm":1000})
+        ))
+        .is_err());
+    repository.declare_baseline(&request(json!({"vehicleComponentId":component,"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"APPROXIMATE"}))).unwrap();
+    let before = repository
+        .component_projection(component, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(before.tracking_state, TrackingState::Estimated);
+    assert_eq!(before.reference.as_ref().unwrap().rule_id.0, "severe");
+    assert_eq!(before.progress, Some(10.0));
+    let bulk = repository
+        .vehicle_projections(&vehicle, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(
+        bulk.projections
+            .iter()
+            .find(|p| p.vehicle_component_id.0 == *component)
+            .unwrap(),
+        &before
+    );
+    let service: RecordMaintenanceResponse = repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":component,"type":"REPLACEMENT","baselinePrecision":"EXACT"}]}))).unwrap();
+    let after = repository
+        .component_projection(component, &date("2024-03-01"))
+        .unwrap();
+    assert_eq!(after.progress, Some(0.0));
+    assert_eq!(after.tracking_state, TrackingState::Tracked);
+    repository.correct_record(&request(json!({"entityType":"MAINTENANCE_EVENT","entityId":service.event.event_id.0,"expectedRevision":0,"reason":"correct date","replacementValues":{"serviceDate":"2024-02-15","km":150,"costCents":null,"notes":null,"evidenceReference":null}}))).unwrap();
+    repository
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-03-01","kilometres":200}),
+        ))
+        .unwrap();
+    let corrected = repository
+        .component_projection(component, &date("2024-03-01"))
+        .unwrap();
+    assert_eq!(corrected.progress, Some(10.0));
+    catalog["version"] = json!(2);
+    catalog["rules"][1]["version"] = json!(2);
+    catalog["rules"][1]["intervalKm"] = json!(250);
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    assert_eq!(
+        repository
+            .component_projection(component, &date("2024-03-01"))
+            .unwrap(),
+        corrected
+    );
+    drop(repository);
+    let repository = Repository::open(&path).unwrap();
+    assert_eq!(
+        repository
+            .component_projection(component, &date("2024-03-01"))
+            .unwrap(),
+        corrected
+    );
+}
+
+#[test]
+fn invalid_declarations_roll_back_and_unknown_component_is_independent() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    let unknown = &components[0];
+    let official = &components[1];
+    repository
+        .set_user_reference(&request(
+            json!({"vehicleComponentId":unknown,"lifespanKm":1000}),
+        ))
+        .unwrap();
+    repository.declare_baseline(&request(json!({"vehicleComponentId":unknown,"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"APPROXIMATE"}))).unwrap();
+    let result = repository
+        .component_projection(unknown, &date("2024-02-01"))
+        .unwrap();
+    assert!(result.user_reference.is_some());
+    assert_eq!(result.strategy, Strategy::TheoreticalLifespan);
+    assert_eq!(result.tracking_state, TrackingState::Estimated);
+    let invalid = request(
+        json!({"vehicleComponentId":unknown,"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"EXACT"}),
+    );
+    assert!(repository.declare_baseline(&invalid).is_err());
+    let count: u64 = repository
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM baseline_declarations WHERE component_id=?1",
+            [unknown],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+    let bulk = repository
+        .vehicle_projections(&vehicle, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(bulk.projections.len(), 2);
+    assert!(bulk
+        .projections
+        .iter()
+        .any(|p| p.vehicle_component_id.0 == *official && p.reference.is_some()));
+    assert_eq!(
+        repository
+            .component_projection(unknown, &date("2024-02-01"))
+            .unwrap(),
+        result
+    );
+}
+
+#[test]
+fn another_template_uses_its_own_component_and_profile() {
+    let mut catalog = catalog();
+    let mut template = catalog["templates"][0].clone();
+    template["template"]["templateId"] = json!("other-template");
+    catalog["templates"].as_array_mut().unwrap().push(template);
+    let mut component = catalog["components"][0].clone();
+    component["definition"]["componentDefinitionId"] = json!("other-component");
+    component["definition"]["templateId"] = json!("other-template");
+    catalog["components"]
+        .as_array_mut()
+        .unwrap()
+        .push(component);
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    let vehicle = repository.create_vehicle(&request(json!({"templateId":"other-template","templateVersion":1,"nickname":"other","currentKm":100,"readingDate":"2024-02-01","usageProfile":"SEVERE"})), true).unwrap().vehicle.vehicle_id.0;
+    let projections = repository
+        .vehicle_projections(&vehicle, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(projections.projections.len(), 1);
+    assert_eq!(projections.projections[0].strategy, Strategy::Unknown);
+    assert!(projections.projections[0].reference.is_none());
+}
+
+#[test]
+fn unsupported_numerical_evidence_does_not_hide_other_components() {
+    let mut catalog = catalog();
+    let mut rule = catalog["rules"][0].clone();
+    rule["ruleId"] = json!("unsupported");
+    rule["componentDefinitionId"] = json!("second-component");
+    rule["sourceId"] = Value::Null;
+    rule["reviewStatus"] = json!("DRAFT");
+    catalog["rules"].as_array_mut().unwrap().push(rule);
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    let results = repository
+        .vehicle_projections(&vehicle, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(results.projections.len(), 2);
+    let uncertain = repository
+        .component_projection(&components[0], &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(uncertain.schedule_state, ScheduleState::Unknown);
+    assert!(uncertain.progress.is_none());
+    let supported = repository
+        .component_projection(&components[1], &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(supported.reference.unwrap().rule_id.0, "normal");
+}
+
+#[test]
+fn reset_metadata_survives_later_inspection() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    let component = &components[1];
+    repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":component,"type":"REPLACEMENT","baselinePrecision":"EXACT"}]}))).unwrap();
+    repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-04-01","kilometres":250,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}))).unwrap();
+    let projection = repository
+        .component_projection(component, &date("2024-04-02"))
+        .unwrap();
+    assert_eq!(
+        projection.latest_service.unwrap().action.r#type,
+        ActionType::Inspection
+    );
+    let baseline = projection.schedule_baseline.unwrap();
+    assert_eq!(
+        baseline.action.unwrap().action.r#type,
+        ActionType::Replacement
+    );
+    assert_eq!(baseline.date.unwrap(), date("2024-03-01"));
+    assert_eq!(baseline.km.unwrap().get(), 200);
+    assert_eq!(projection.evidence_class, EvidenceClass::Official);
+    assert!(projection.mileage_is_stale);
+}
+
+#[test]
+fn unknown_placeholder_accepts_user_lifespan() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
+    let (_, components) = create(&mut repository, "NORMAL");
+    let component = &components[0];
+    repository
+        .set_user_reference(&request(
+            json!({"vehicleComponentId":component,"lifespanKm":1000}),
+        ))
+        .unwrap();
+    repository.declare_baseline(&request(json!({"vehicleComponentId":component,"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"APPROXIMATE"}))).unwrap();
+    let projection = repository
+        .component_projection(component, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(projection.strategy, Strategy::TheoreticalLifespan);
+    assert_eq!(projection.evidence_class, EvidenceClass::UserAssumption);
+    assert_eq!(projection.progress, Some(5.0));
+}
+
+#[test]
+fn kilometre_only_baselines_are_validated_against_effective_observations() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    let mut catalog = catalog();
+    catalog["rules"][0]["intervalMonths"] = json!(12);
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "NORMAL");
+    let component = &components[1];
+    let declaration = |km| {
+        request::<DeclareBaselineRequest>(
+            json!({"vehicleComponentId":component,"purpose":"SERVICE","date":null,"km":km,"precision":"APPROXIMATE"}),
+        )
+    };
+    assert!(repository.declare_baseline(&declaration(150)).is_err());
+    let count: u64 = repository
+        .connection()
+        .query_row("SELECT count(*) FROM baseline_declarations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 0);
+    let baseline = repository.declare_baseline(&declaration(50)).unwrap();
+    let projection = repository
+        .component_projection(component, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(projection.progress, Some(5.0));
+    assert!(projection.partial_coverage);
+    assert!(projection.source.is_some());
+    assert!(projection.reference.is_some());
+    assert!(repository.correct_record(&request(json!({"entityType":"BASELINE_DECLARATION","entityId":baseline.baseline_id.0,"expectedRevision":0,"reason":"correction","replacementValues":{"purpose":"SERVICE","date":null,"km":150,"precision":"APPROXIMATE","origin":"USER_DECLARATION"}}))).is_err());
+    let reading = repository.correction_records(&vehicle).unwrap().readings[0]
+        .reading_id
+        .0
+        .clone();
+    assert!(repository.correct_record(&request(json!({"entityType":"ODOMETER_READING","entityId":reading,"expectedRevision":0,"reason":"correction","replacementValues":{"readingDate":"2024-02-01","km":40}}))).is_err());
+    assert!(repository
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-03-01","kilometres":40})
+        ))
+        .is_err());
+    let bulk = repository
+        .vehicle_projections(&vehicle, &date("2024-02-01"))
+        .unwrap();
+    assert_eq!(bulk.projections.len(), 2);
+    assert_eq!(
+        repository
+            .component_projection(component, &date("2024-02-01"))
+            .unwrap(),
+        projection
+    );
+}

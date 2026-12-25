@@ -353,7 +353,7 @@ model!(ProjectionService {
     service_date: CivilDate,
     km: Kilometres
 });
-model!(Projection { vehicle_component_id: VehicleComponentId, as_of_date: CivilDate, tracking_state: TrackingState, schedule_state: ScheduleState, strategy: Strategy, baseline: Option<BaselineDeclaration>, reference: Option<ReferenceRule>, user_reference: Option<UserReference>, source: Option<Source>, latest_reading: Option<OdometerReading>, latest_service: Option<ProjectionService>, latest_inspection: Option<ProjectionService>, progress: Option<f64>, distance_remaining_km: Option<SignedKilometres>, days_remaining: Option<i64>, due_date: Option<CivilDate>, partial_coverage: bool });
+model!(Projection { vehicle_component_id: VehicleComponentId, as_of_date: CivilDate, tracking_state: TrackingState, schedule_state: ScheduleState, strategy: Strategy, baseline: Option<BaselineDeclaration>, schedule_baseline: Option<EffectiveBaseline>, evidence_class: EvidenceClass, mileage_is_stale: bool, reference: Option<ReferenceRule>, user_reference: Option<UserReference>, source: Option<Source>, latest_reading: Option<OdometerReading>, latest_service: Option<ProjectionService>, latest_inspection: Option<ProjectionService>, progress: Option<f64>, distance_remaining_km: Option<SignedKilometres>, days_remaining: Option<i64>, due_date: Option<CivilDate>, partial_coverage: bool });
 model!(HistoryEntry { event: MaintenanceEvent, actions: Vec<MaintenanceAction> });
 model!(HistoryTotals {
     event_count: u64,
@@ -383,6 +383,21 @@ model!(GetComponentProjectionResponse {
 });
 model!(GetVehicleProjectionsRequest { vehicle_id: VehicleId, as_of_date: Option<CivilDate> });
 model!(GetVehicleProjectionsResponse { projections: Vec<Projection>, counts: ComponentCounts });
+model!(DeclareBaselineRequest { vehicle_component_id: VehicleComponentId, purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision });
+model!(DeclareBaselineResponse {
+    baseline: BaselineDeclaration
+});
+model!(SetUserReferenceRequest {
+    vehicle_component_id: VehicleComponentId,
+    lifespan_km: IntervalKm
+});
+model!(SetUserReferenceResponse {
+    user_reference: UserReference
+});
+model!(ClearUserReferenceRequest {
+    vehicle_component_id: VehicleComponentId
+});
+model!(ClearUserReferenceResponse {});
 model!(RecordOdometerRequest {
     vehicle_id: VehicleId,
     reading_date: CivilDate,

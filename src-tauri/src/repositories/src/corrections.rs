@@ -69,6 +69,31 @@ fn read_record(
             ).optional()?.ok_or(StorageError::NotFound)?;
             ("MAINTENANCE_ACTION", vehicle, revision, decode_json(&data)?)
         }
+        (EntityType::BaselineDeclaration, ReplacementValues::BaselineDeclaration(_))
+        | (EntityType::UserReference, ReplacementValues::UserReference(_)) => {
+            let table = if request.entity_type == EntityType::BaselineDeclaration {
+                "baseline_declarations"
+            } else {
+                "user_references"
+            };
+            let sql = format!("SELECT c.vehicle_id, d.data FROM {table} d JOIN vehicle_components c ON c.id=d.component_id WHERE d.id=?1");
+            let (vehicle, data): (String, String) = connection
+                .query_row(&sql, [&request.entity_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .optional()?
+                .ok_or(StorageError::NotFound)?;
+            let data: Value = decode_json(&data)?;
+            let revision = data["revision"]
+                .as_u64()
+                .ok_or(StorageError::InvalidAction)?;
+            let kind = if request.entity_type == EntityType::BaselineDeclaration {
+                "BASELINE_DECLARATION"
+            } else {
+                "USER_REFERENCE"
+            };
+            (kind, vehicle, revision, data)
+        }
         _ => return Err(StorageError::InvalidAction),
     };
     Ok(StoredRecord {
@@ -85,6 +110,10 @@ fn audit_values(kind: &str, data: &Value) -> Value {
         "MAINTENANCE_EVENT" => {
             json!({"serviceDate":data["serviceDate"],"km":data["km"],"costCents":data["costCents"],"notes":data["notes"],"evidenceReference":data["evidenceReference"]})
         }
+        "BASELINE_DECLARATION" => {
+            json!({"purpose":data["purpose"],"date":data["date"],"km":data["km"],"precision":data["precision"],"origin":data["origin"]})
+        }
+        "USER_REFERENCE" => json!({"lifespanKm":data["lifespanKm"]}),
         _ => {
             json!({"vehicleComponentId":data["vehicleComponentId"],"type":data["type"],"findings":data["findings"],"baselinePrecision":data["baselinePrecision"],"ruleId":data["ruleId"],"ruleVersion":data["ruleVersion"]})
         }
@@ -214,12 +243,36 @@ impl Repository {
                     next,
                 )?;
             }
+            ReplacementValues::BaselineDeclaration(value) => {
+                if value.origin != gear_life_domain::BaselineOrigin::UserDeclaration {
+                    return Err(StorageError::InvalidAction);
+                }
+                prior["revision"] = json!(next);
+                let baseline: gear_life_domain::BaselineDeclaration =
+                    serde_json::from_value(prior.clone())
+                        .map_err(|_| StorageError::InvalidAction)?;
+                baseline
+                    .validate()
+                    .map_err(|_| StorageError::InvalidAction)?;
+                tx.execute(
+                    "UPDATE baseline_declarations SET data=?1 WHERE id=?2",
+                    params![prior.to_string(), request.entity_id],
+                )?;
+            }
+            ReplacementValues::UserReference(_) => {
+                prior["revision"] = json!(next);
+                tx.execute(
+                    "UPDATE user_references SET data=?1 WHERE id=?2",
+                    params![prior.to_string(), request.entity_id],
+                )?;
+            }
             _ => return Err(StorageError::InvalidAction),
         }
         let conflict: bool = tx.query_row("WITH observations AS (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1) SELECT EXISTS(SELECT 1 FROM observations a JOIN observations b ON a.date < b.date WHERE a.km > b.km)", [&vehicle], |r| r.get(0))?;
         if conflict {
             return Err(StorageError::ChronologyConflict);
         }
+        super::projection::validate_vehicle(&tx, &vehicle)?;
         let audit_id = id(&tx)?;
         let now = timestamp(&tx)?;
         tx.execute(

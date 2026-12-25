@@ -1,6 +1,7 @@
 mod corrections;
 mod garage;
 mod maintenance;
+mod projection;
 pub use corrections::CorrectionRecords;
 
 use std::fmt;
@@ -24,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/004_garage.sql"),
     include_str!("../../../migrations/005_maintenance.sql"),
     include_str!("../../../migrations/006_corrections.sql"),
+    include_str!("../../../migrations/007_projection_declarations.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
