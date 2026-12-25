@@ -391,7 +391,19 @@ model!(RecordOdometerResponse {
     reading: OdometerReading,
     vehicle: VehicleSummary
 });
-model!(MaintenanceActionInput { vehicle_component_id: VehicleComponentId, r#type: ActionType, findings: Option<String> });
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceActionInput {
+    pub vehicle_component_id: VehicleComponentId,
+    pub r#type: ActionType,
+    pub findings: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_precision: Option<BaselinePrecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<RuleId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_version: Option<Version>,
+}
 model!(RecordMaintenanceRequest { vehicle_id: VehicleId, service_date: CivilDate, kilometres: Kilometres, cost_cents: Option<BrlCents>, notes: Option<String>, evidence_reference: Option<String>, actions: Vec<MaintenanceActionInput> });
 model!(RecordMaintenanceResponse { event: MaintenanceEvent, actions: Vec<MaintenanceAction>, affected_component_ids: Vec<VehicleComponentId> });
 model!(Pagination {

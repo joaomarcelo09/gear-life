@@ -6,15 +6,17 @@ use gear_life_domain::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
-fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, StorageError> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(
+    value: serde_json::Value,
+) -> Result<T, StorageError> {
     serde_json::from_value(value).map_err(|error| StorageError::Catalog(error.to_string()))
 }
 
-fn id(connection: &Connection) -> Result<String, StorageError> {
+pub(super) fn id(connection: &Connection) -> Result<String, StorageError> {
     Ok(connection.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?)
 }
 
-fn timestamp(connection: &Connection) -> Result<String, StorageError> {
+pub(super) fn timestamp(connection: &Connection) -> Result<String, StorageError> {
     Ok(
         connection.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
             row.get(0)
@@ -24,7 +26,7 @@ fn timestamp(connection: &Connection) -> Result<String, StorageError> {
 
 fn summary(connection: &Connection, vehicle_id: &str) -> Result<VehicleSummary, StorageError> {
     let (vehicle, template_data, latest_km, reading_date, component_total) = connection.query_row(
-        "SELECT v.id, v.nickname, v.template_id, v.template_version, v.usage_profile, v.created_at, v.revision, t.data, r.km, r.reading_date, (SELECT count(*) FROM vehicle_components c WHERE c.vehicle_id=v.id) FROM vehicles v JOIN catalog_templates t ON t.snapshot_id=v.snapshot_id AND t.external_id=v.template_id JOIN odometer_readings r ON r.id=(SELECT id FROM odometer_readings WHERE vehicle_id=v.id ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1) WHERE v.id=?1",
+        "SELECT v.id, v.nickname, v.template_id, v.template_version, v.usage_profile, v.created_at, v.revision, t.data, r.km, r.reading_date, (SELECT count(*) FROM vehicle_components c WHERE c.vehicle_id=v.id) FROM vehicles v JOIN catalog_templates t ON t.snapshot_id=v.snapshot_id AND t.external_id=v.template_id JOIN (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events) r ON r.id=(SELECT id FROM (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events) WHERE vehicle_id=v.id ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1) WHERE v.id=?1",
         [vehicle_id], |row| {
             let vehicle = json!({
                 "vehicleId": row.get::<_, String>(0)?,
@@ -215,28 +217,12 @@ impl Repository {
     ) -> Result<(OdometerReading, VehicleSummary), StorageError> {
         let transaction = self.connection.transaction()?;
         summary(&transaction, &request.vehicle_id.0)?;
-        let earlier: Option<u64> = transaction.query_row(
-            "SELECT max(km) FROM odometer_readings WHERE vehicle_id=?1 AND reading_date < ?2",
-            params![request.vehicle_id.0, request.reading_date.as_str()],
-            |row| row.get(0),
+        super::maintenance::validate_chronology(
+            &transaction,
+            &request.vehicle_id.0,
+            request.reading_date.as_str(),
+            request.kilometres.get(),
         )?;
-        let later: Option<u64> = transaction.query_row(
-            "SELECT min(km) FROM odometer_readings WHERE vehicle_id=?1 AND reading_date > ?2",
-            params![request.vehicle_id.0, request.reading_date.as_str()],
-            |row| row.get(0),
-        )?;
-        let same_day: Option<u64> = transaction.query_row(
-            "SELECT max(km) FROM odometer_readings WHERE vehicle_id=?1 AND reading_date=?2",
-            params![request.vehicle_id.0, request.reading_date.as_str()],
-            |row| row.get(0),
-        )?;
-        let effective = same_day.unwrap_or(0).max(request.kilometres.get());
-        if earlier.is_some_and(|km| request.kilometres.get() < km)
-            || same_day.is_some_and(|km| request.kilometres.get() < km)
-            || later.is_some_and(|km| effective > km)
-        {
-            return Err(StorageError::ChronologyConflict);
-        }
         let reading_id = id(&transaction)?;
         let now = timestamp(&transaction)?;
         transaction.execute(

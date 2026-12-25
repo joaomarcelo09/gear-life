@@ -130,6 +130,7 @@ macro_rules! command {
 fn garage_error(error: StorageError) -> IpcError {
     let (code, field, message) = match error {
         StorageError::NotFound => ("NOT_FOUND", "vehicleId", "Veículo não encontrado"),
+        StorageError::InvalidAction => ("INVALID_VALUE", "actions", "Ação de manutenção inválida"),
         StorageError::UnsupportedTemplate => ("INVALID_VALUE", "templateId", "Modelo indisponível"),
         StorageError::ChronologyConflict => (
             "CHRONOLOGY_CONFLICT",
@@ -235,24 +236,28 @@ pub fn record_odometer(
         Ok(RecordOdometerResponse { reading, vehicle })
     })
 }
-command!(
-    record_maintenance,
-    RecordMaintenanceRequest,
-    RecordMaintenanceResponse,
-    |r| r.validate(&today())
-);
-command!(
-    list_maintenance_history,
-    ListMaintenanceHistoryRequest,
-    ListMaintenanceHistoryResponse,
-    |r: &ListMaintenanceHistoryRequest| {
-        r.validate()?;
-        if let Some(id) = &r.component_id {
-            required(&id.0, "componentId")?;
-        }
-        Ok(())
+#[tauri::command]
+pub fn record_maintenance(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<RecordMaintenanceResponse, IpcError> {
+    let request: RecordMaintenanceRequest = decode(request)?;
+    request.validate(&today())?;
+    database.with_repository(|r| r.record_maintenance(&request).map_err(garage_error))
+}
+
+#[tauri::command]
+pub fn list_maintenance_history(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<ListMaintenanceHistoryResponse, IpcError> {
+    let request: ListMaintenanceHistoryRequest = decode(request)?;
+    request.validate()?;
+    if let Some(id) = &request.component_id {
+        required(&id.0, "componentId")?;
     }
-);
+    database.with_repository(|r| r.list_maintenance_history(&request).map_err(garage_error))
+}
 command!(
     correct_record,
     CorrectRecordRequest,
@@ -378,16 +383,6 @@ mod tests {
         .unwrap();
         let parsed: RecordMaintenanceRequest = decode(Some(fixture.clone())).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), fixture);
-        assert_eq!(
-            record_maintenance(Some(fixture)).unwrap_err().code,
-            "NOT_IMPLEMENTED"
-        );
-        assert_eq!(
-            list_maintenance_history(Some(json!({"vehicleId":"v"})))
-                .unwrap_err()
-                .code,
-            "NOT_IMPLEMENTED"
-        );
         assert_eq!(correct_record(Some(json!({"entityType":"VEHICLE", "entityId":"v", "expectedRevision":0, "replacementValues":{"nickname":"n", "usageProfile":null}, "reason":"fix"}))).unwrap_err().code, "NOT_IMPLEMENTED");
         assert_eq!(
             export_backup(Some(json!({"destination":"backup"})))
