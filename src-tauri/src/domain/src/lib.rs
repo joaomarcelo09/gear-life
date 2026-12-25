@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod model;
 
 use chrono::{DateTime, NaiveDate};
 use serde::{Deserialize, Serialize};

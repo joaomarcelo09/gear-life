@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "assetId": "illustrative-fixture",
+  "modelPath": "illustrative.gltf",
+  "compatibleTemplates": [
+    {
+      "templateId": "template",
+      "version": 1
+    }
+  ],
+  "mappings": [
+    {
+      "node": "illustrative_panel",
+      "componentIds": [
+        "component"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          0,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0,
+        0,
+        0.5
+      ]
+    }
+  ],
+  "unmappedComponents": [],
+  "provenance": {
+    "schemaVersion": 1,
+    "creator": "OpenAI Codex",
+    "origin": "Original procedural triangle created for the Gear Life test fixture.",
+    "productionMethod": "Hand-authored glTF triangle with embedded vertex data.",
+    "rights": {
+      "kind": "OWNERSHIP_UNSPECIFIED",
+      "details": "Created for this project; ownership and reuse terms have not been established.",
+      "attribution": "No attribution terms have been established."
+    },
+    "alterations": []
+  }
+}
