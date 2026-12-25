@@ -1,0 +1,9 @@
+{
+  "vehicleId": "vehicle:opaque-01",
+  "serviceDate": "2024-02-29",
+  "kilometres": 0,
+  "costCents": null,
+  "notes": null,
+  "evidenceReference": null,
+  "actions": [{"vehicleComponentId": "component:01", "type": "INSPECTION", "findings": null}]
+}
