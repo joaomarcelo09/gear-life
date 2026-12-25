@@ -91,6 +91,8 @@ export default function App() {
       setMessage(code === 'REVISION_CONFLICT' ? 'O registro foi alterado. Atualize os registros e tente novamente.' : code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : 'Não foi possível corrigir. Confira os campos, o motivo e a ação selecionada.');
     } finally { setBusy(false); }
   }
+  const [backupMessage, setBackupMessage] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
   const load = useCallback(() => {
     setState('loading');
     Promise.all([commands.environment({}), commands.listVehicleTemplates({}), commands.listVehicles({})]).then(([environment, catalog, garage]) => {
@@ -160,6 +162,20 @@ export default function App() {
     setMessage('');
   }
 
+  async function exportBackup() {
+    setBackupBusy(true);
+    setBackupMessage('');
+    try {
+      const result = await commands.exportBackup({});
+      setBackupMessage(result ? `Cópia salva em ${result.destination} · versão ${result.schemaVersion} · ${result.exportedAt}` : 'Exportação cancelada.');
+    } catch (error) {
+      const message = (error as { message?: unknown })?.message;
+      setBackupMessage(typeof message === 'string' ? message : 'Não foi possível exportar a cópia. Verifique o local e tente novamente.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
   return <main className="shell">
     <header>
       <p className="eyebrow">GEAR LIFE</p>
@@ -177,6 +193,12 @@ export default function App() {
     )}
     {state === 'ready' && (
       <>
+        <section className="empty-state">
+          <h2>Cópia de segurança</h2>
+          <p>A cópia contém seus dados locais, que podem incluir informações pessoais. Guarde o arquivo em um local seguro.</p>
+          <button type="button" disabled={backupBusy} onClick={exportBackup}>Exportar cópia</button>
+          {backupMessage && <p role="status">{backupMessage}</p>}
+        </section>
         <section className="empty-state">
           <h2>Garagem</h2>
           {vehicles.length === 0 ? <p>Nenhum veículo cadastrado.</p> : (

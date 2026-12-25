@@ -1,8 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use gear_life_domain::*;
-use gear_life_repositories::{Repository, StorageError};
+use gear_life_repositories::{BackupError, Repository, StorageError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -285,17 +285,314 @@ pub fn correction_records(
             .map_err(garage_error)
     })
 }
-command!(
-    export_backup,
-    ExportBackupRequest,
-    ExportBackupResponse,
-    |r| required(&r.destination, "destination")
-);
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupRequest {}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupResponse {
+    destination: String,
+    schema_version: u32,
+    exported_at: String,
+}
+
+fn backup_error(error: BackupError) -> IpcError {
+    let (code, message) = match error {
+        BackupError::ActiveTransaction => (
+            "BACKUP_BUSY",
+            "Conclua as alterações pendentes e tente novamente.",
+        ),
+        BackupError::DestinationExists => (
+            "BACKUP_EXISTS",
+            "O arquivo já existe. Escolha outro nome ou local.",
+        ),
+        BackupError::Destination => (
+            "BACKUP_DESTINATION",
+            "Não foi possível gravar no local escolhido. Verifique o acesso e o espaço disponível.",
+        ),
+        BackupError::Snapshot => (
+            "BACKUP_INVALID",
+            "Não foi possível criar ou validar a cópia. Tente novamente.",
+        ),
+    };
+    IpcError {
+        code: code.into(),
+        field: None,
+        message: message.into(),
+    }
+}
+
+fn picker_error() -> IpcError {
+    IpcError {
+        code: "BACKUP_PICKER".into(),
+        field: None,
+        message: "Não foi possível abrir o seletor de arquivos. Verifique o ambiente gráfico e tente novamente.".into(),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn picker_response(
+    response: gtk::ResponseType,
+    path: Option<PathBuf>,
+) -> Result<Option<PathBuf>, ()> {
+    match response {
+        gtk::ResponseType::Accept => path.map(Some).ok_or(()),
+        gtk::ResponseType::Cancel | gtk::ResponseType::DeleteEvent => Ok(None),
+        _ => Err(()),
+    }
+}
+
+fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
+    if path.exists() {
+        return path.canonicalize();
+    }
+    let parent = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    let name = path.file_name().ok_or(std::io::ErrorKind::NotFound)?;
+    Ok(resolved_path(parent)?.join(name))
+}
+
+fn reserve_managed_destinations(database: &Database, destination: &Path) -> Result<(), IpcError> {
+    let current = database.path.as_ref().ok_or_else(storage)?;
+    let root = if database.demo {
+        current.parent().and_then(Path::parent)
+    } else {
+        current.parent()
+    }
+    .ok_or_else(storage)?;
+    let destination =
+        resolved_path(destination).map_err(|_| backup_error(BackupError::Destination))?;
+    for managed in [
+        root.join("gear-life.sqlite3"),
+        root.join("demonstracao/gear-life-demo.sqlite3"),
+        current.clone(),
+    ] {
+        if destination
+            == resolved_path(&managed).map_err(|_| backup_error(BackupError::Destination))?
+        {
+            return Err(IpcError {
+                code: "BACKUP_RESERVED".into(),
+                field: None,
+                message: "Este local é reservado ao banco de dados do aplicativo. Escolha outro nome ou local.".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn export_selected(
+    database: &Database,
+    destination: Option<PathBuf>,
+) -> Result<Option<BackupResponse>, IpcError> {
+    let Some(destination) = destination else {
+        return Ok(None);
+    };
+    reserve_managed_destinations(database, &destination)?;
+    let version = database.with_repository(|repository| {
+        repository.export_backup(&destination).map_err(backup_error)
+    })?;
+    Ok(Some(BackupResponse {
+        destination: destination.to_string_lossy().into_owned(),
+        schema_version: version,
+        exported_at: chrono::Utc::now().to_rfc3339(),
+    }))
+}
+
+#[cfg(target_os = "linux")]
+fn backup_dialog_bounds(x: i32, y: i32, width: i32, height: i32) -> Option<(i32, i32, i32, i32)> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let dialog_width = 800.min((width - 32).max(1));
+    let dialog_height = 600.min((height - 32).max(1));
+    Some((
+        x.saturating_add((width - dialog_width) / 2),
+        y.saturating_add((height - dialog_height) / 2),
+        dialog_width,
+        dialog_height,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+async fn select_backup_destination<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Option<PathBuf>, IpcError> {
+    use gtk::prelude::*;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let dialog = gtk::FileChooserDialog::with_buttons(
+            Some("Exportar cópia local"),
+            None::<&gtk::Window>,
+            gtk::FileChooserAction::Save,
+            &[
+                ("Cancelar", gtk::ResponseType::Cancel),
+                ("Salvar", gtk::ResponseType::Accept),
+            ],
+        );
+        dialog.set_default_size(800, 600);
+        dialog.set_position(gtk::WindowPosition::Center);
+        dialog.set_current_name("gear-life-backup.sqlite3");
+        dialog.connect_map(|dialog| {
+            let dialog = dialog.downgrade();
+            gtk::glib::idle_add_local_once(move || {
+                let Some(dialog) = dialog.upgrade() else {
+                    return;
+                };
+                let display = dialog.display();
+                let monitor = dialog
+                    .window()
+                    .and_then(|window| display.monitor_at_window(&window))
+                    .or_else(|| display.primary_monitor());
+                if let Some(bounds) = monitor.and_then(|monitor| {
+                    let area = monitor.workarea();
+                    backup_dialog_bounds(area.x(), area.y(), area.width(), area.height())
+                }) {
+                    dialog.resize(bounds.2, bounds.3);
+                    dialog.move_(bounds.0, bounds.1);
+                } else {
+                    dialog.resize(800, 600);
+                }
+            });
+        });
+        dialog.connect_response(move |dialog, response| {
+            let result = picker_response(response, dialog.filename());
+            let _ = sender.send(result);
+            unsafe { dialog.destroy() };
+        });
+        dialog.show_all();
+    })
+    .map_err(|_| picker_error())?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv())
+        .await
+        .map_err(|_| picker_error())?
+        .map_err(|_| picker_error())?
+        .map_err(|_| picker_error())
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn select_backup_destination<R: tauri::Runtime>(
+    _app: tauri::AppHandle<R>,
+) -> Result<Option<PathBuf>, IpcError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Exportar cópia local")
+            .set_file_name("gear-life-backup.sqlite3")
+            .save_file()
+    })
+    .await
+    .map_err(|_| picker_error())
+}
+
+#[tauri::command]
+pub async fn export_backup<R: tauri::Runtime>(
+    request: Option<Value>,
+    app: tauri::AppHandle<R>,
+    database: tauri::State<'_, Database>,
+) -> Result<Option<BackupResponse>, IpcError> {
+    let _: BackupRequest = decode(request)?;
+    let destination = select_backup_destination(app).await?;
+    export_selected(&database, destination)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn backup_dialog_fits_available_work_area() {
+        assert_eq!(
+            backup_dialog_bounds(0, 0, 1024, 720),
+            Some((112, 60, 800, 600))
+        );
+        assert_eq!(
+            backup_dialog_bounds(-800, 30, 640, 480),
+            Some((-784, 46, 608, 448))
+        );
+        assert_eq!(backup_dialog_bounds(0, 0, 20, 20), Some((9, 9, 1, 1)));
+        assert_eq!(backup_dialog_bounds(0, 0, 0, 720), None);
+        assert_eq!(backup_dialog_bounds(0, 0, 1024, -1), None);
+    }
+
+    #[test]
+    fn managed_destinations_are_reserved_in_both_modes() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let production = root.join("gear-life.sqlite3");
+        let demo = root.join("demonstracao/gear-life-demo.sqlite3");
+        let database = Database::with_demo(Some(production.clone()), false);
+        assert_eq!(
+            export_selected(&database, Some(demo.clone()))
+                .err()
+                .unwrap()
+                .code,
+            "BACKUP_RESERVED"
+        );
+        assert!(!root.join("demonstracao").exists());
+        std::fs::create_dir(root.join("demonstracao")).unwrap();
+        for (path, is_demo) in [(&production, false), (&demo, true)] {
+            let database = Database::with_demo(Some(path.clone()), is_demo);
+            for destination in [&production, &demo] {
+                assert_eq!(
+                    export_selected(&database, Some(destination.clone()))
+                        .err()
+                        .unwrap()
+                        .code,
+                    "BACKUP_RESERVED"
+                );
+                assert!(!destination.exists());
+            }
+            #[cfg(unix)]
+            {
+                let alias = root.join("alias");
+                if !alias.exists() {
+                    std::os::unix::fs::symlink(root, &alias).unwrap();
+                }
+                for destination in [
+                    alias.join("gear-life.sqlite3"),
+                    alias.join("demonstracao/gear-life-demo.sqlite3"),
+                ] {
+                    assert_eq!(
+                        export_selected(&database, Some(destination))
+                            .err()
+                            .unwrap()
+                            .code,
+                        "BACKUP_RESERVED"
+                    );
+                }
+                let demo_alias = root.join("demo-alias");
+                if !demo_alias.exists() {
+                    std::os::unix::fs::symlink(root.join("demonstracao"), &demo_alias).unwrap();
+                }
+                assert_eq!(
+                    export_selected(&database, Some(demo_alias.join("gear-life-demo.sqlite3")))
+                        .err()
+                        .unwrap()
+                        .code,
+                    "BACKUP_RESERVED"
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn picker_distinguishes_cancellation_and_failure() {
+        assert_eq!(picker_response(gtk::ResponseType::Cancel, None), Ok(None));
+        assert_eq!(
+            picker_response(gtk::ResponseType::DeleteEvent, None),
+            Ok(None)
+        );
+        assert!(picker_response(gtk::ResponseType::None, None).is_err());
+        assert!(picker_response(gtk::ResponseType::Accept, None).is_err());
+        assert_eq!(picker_error().code, "BACKUP_PICKER");
+        let path = PathBuf::from("backup.sqlite3");
+        assert_eq!(
+            picker_response(gtk::ResponseType::Accept, Some(path.clone())),
+            Ok(Some(path))
+        );
+    }
 
     fn error_fixtures() -> Value {
         serde_json::from_str(include_str!("fixtures/errors.json")).unwrap()
@@ -406,12 +703,9 @@ mod tests {
         .unwrap();
         let parsed: RecordMaintenanceRequest = decode(Some(fixture.clone())).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), fixture);
-        assert_eq!(
-            export_backup(Some(json!({"destination":"backup"})))
-                .unwrap_err()
-                .code,
-            "NOT_IMPLEMENTED"
-        );
+        assert!(export_selected(&Database::new(None), None)
+            .unwrap()
+            .is_none());
     }
 
     #[test]

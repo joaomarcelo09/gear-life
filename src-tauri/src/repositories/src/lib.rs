@@ -9,6 +9,14 @@ use std::path::Path;
 use gear_life_domain::{catalog::Catalog, VehicleTemplate};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
+#[derive(Debug)]
+pub enum BackupError {
+    ActiveTransaction,
+    DestinationExists,
+    Destination,
+    Snapshot,
+}
+
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/001_catalog_versions.sql"),
     include_str!("../../../migrations/002_catalog_entries.sql"),
@@ -261,6 +269,59 @@ impl Repository {
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    pub fn export_backup(&self, destination: &Path) -> Result<u32, BackupError> {
+        use rusqlite::backup::{Backup, StepResult};
+
+        if !self.connection.is_autocommit() {
+            return Err(BackupError::ActiveTransaction);
+        }
+        let parent = destination.parent().ok_or(BackupError::Destination)?;
+        let temporary =
+            tempfile::NamedTempFile::new_in(parent).map_err(|_| BackupError::Destination)?;
+        let mut snapshot =
+            Connection::open(temporary.path()).map_err(|_| BackupError::Destination)?;
+        snapshot
+            .pragma_update(None, "foreign_keys", true)
+            .map_err(|_| BackupError::Snapshot)?;
+        {
+            let backup =
+                Backup::new(&self.connection, &mut snapshot).map_err(|_| BackupError::Snapshot)?;
+            if !matches!(
+                backup.step(-1).map_err(|_| BackupError::Snapshot)?,
+                StepResult::Done
+            ) {
+                return Err(BackupError::Snapshot);
+            }
+        }
+        let integrity: String = snapshot
+            .pragma_query_value(None, "integrity_check", |row| row.get(0))
+            .map_err(|_| BackupError::Snapshot)?;
+        let violations: u32 = snapshot
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .map_err(|_| BackupError::Snapshot)?;
+        if integrity != "ok" || violations != 0 {
+            return Err(BackupError::Snapshot);
+        }
+        let version = snapshot
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| BackupError::Snapshot)?;
+        snapshot.close().map_err(|_| BackupError::Snapshot)?;
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|_| BackupError::Destination)?;
+        temporary.persist_noclobber(destination).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                BackupError::DestinationExists
+            } else {
+                BackupError::Destination
+            }
+        })?;
+        Ok(version)
     }
 
     pub fn transaction<T>(
