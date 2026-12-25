@@ -1,0 +1,88 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { commands, type ActionType, type Contracts, type Precision } from './commands';
+import { labels } from './CorrectionDetails';
+
+type Components = Contracts['list_components'][1]['components'];
+type Action = { vehicleComponentId: string; type: ActionType; findings: string; baselinePrecision: Precision };
+const types: ActionType[] = ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAIR', 'LUBRICATION'];
+const precisions: Precision[] = ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
+const blankAction = (): Action => ({ vehicleComponentId: '', type: 'INSPECTION', findings: '', baselinePrecision: 'UNKNOWN' });
+
+export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved }: { vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void> }) {
+  const [date, setDate] = useState('');
+  const [km, setKm] = useState('');
+  const [cost, setCost] = useState('');
+  const [notes, setNotes] = useState('');
+  const [evidence, setEvidence] = useState('');
+  const [actions, setActions] = useState<Action[]>([blankAction()]);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  function update(index: number, value: Partial<Action>) {
+    setActions(items => items.map((item, i) => i === index ? { ...item, ...value } : item));
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!date) { setError('Informe a data do serviço.'); return; }
+    if (!/^\d+$/.test(km) || !Number.isSafeInteger(Number(km))) { setError('Informe uma quilometragem inteira válida.'); return; }
+    const match = cost.trim().match(/^(\d+)(?:[,.](\d{1,2}))?$/);
+    if (cost.trim() && !match) { setError('Informe um custo válido em reais, com até duas casas decimais.'); return; }
+    const cents = match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
+    if (cents !== null && !Number.isSafeInteger(cents)) { setError('O custo é muito alto.'); return; }
+    if (!actions.length || actions.some(action => !action.vehicleComponentId)) { setError('Selecione o componente de cada ação.'); return; }
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      await commands.recordMaintenance({ vehicleId, serviceDate: date, kilometres: Number(km), costCents: cents, notes: notes.trim() || null, evidenceReference: evidence.trim() || null, actions: actions.map(action => ({ ...action, findings: action.findings.trim() || null })) });
+    } catch (err) {
+      const issue = err as { code?: string; field?: string };
+      setError(issue.code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : `Não foi possível salvar. Confira ${issue.field ? labels[issue.field] ?? issue.field : 'os campos'} e tente novamente.`);
+      setBusy(false);
+      return;
+    }
+    setDate(''); setKm(''); setCost(''); setNotes(''); setEvidence(''); setActions([blankAction()]);
+    try { await onSaved(vehicleId); setSuccess('Manutenção salva.'); }
+    catch { setSuccess('Manutenção salva, mas não foi possível atualizar os dados. Atualize os registros.'); }
+    finally { setBusy(false); }
+  }
+  return <section><h3>Registrar manutenção</h3>
+    {components.length === 0 ? <p>Nenhum componente disponível para este veículo.</p> : <form onSubmit={submit}>
+      <fieldset disabled={busy}>
+        <label>Data do serviço<input type="date" required value={date} onChange={e => setDate(e.target.value)} /></label>
+        <label>Quilometragem do serviço<input type="number" required min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label>
+        <label>Custo em reais (opcional)<input inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} /></label>
+        <label>Observações<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
+        <label>Referência do comprovante<input value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
+        {actions.map((action, index) => <fieldset key={index}><legend>Ação {index + 1}</legend>
+          <label>Componente da ação<select required value={action.vehicleComponentId} onChange={e => update(index, { vehicleComponentId: e.target.value })}><option value="">Selecione</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select></label>
+          <label>Tipo da ação<select value={action.type} onChange={e => update(index, { type: e.target.value as ActionType })}>{types.map(type => <option key={type} value={type}>{labels[type]}</option>)}</select></label>
+          <label>Constatações da ação<input value={action.findings} onChange={e => update(index, { findings: e.target.value })} /></label>
+          <label>Precisão da referência<select value={action.baselinePrecision} onChange={e => update(index, { baselinePrecision: e.target.value as Precision })}>{precisions.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
+          <button type="button" disabled={actions.length === 1} onClick={() => setActions(items => items.filter((_, i) => i !== index))}>Remover ação {index + 1}</button>
+        </fieldset>)}
+        <button type="button" onClick={() => setActions(items => [...items, blankAction()])}>Adicionar ação</button>
+        <button>Salvar manutenção</button>
+      </fieldset>
+    </form>}
+    {error && <p role="alert">{error}</p>}{success && <p role="status">{success}</p>}
+  </section>;
+}
+
+export function formatCost(cents: number) {
+  return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function HistoryFilters({ components, history, children }: { components: Components; history: Contracts['list_maintenance_history'][1]['entries']; children: (entries: Contracts['list_maintenance_history'][1]['entries']) => ReactNode }) {
+  const [component, setComponent] = useState('');
+  const [type, setType] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const entries = history.filter(({ event, actions }) => (!from || event.serviceDate >= from) && (!to || event.serviceDate <= to) && ((!component && !type) || actions.some(action => (!component || action.vehicleComponentId === component) && (!type || action.type === type))));
+  const costs = entries.filter(({ event }) => event.costCents !== null);
+  const total = costs.reduce((sum, { event }) => sum + (event.costCents ?? 0), 0);
+  return <><h3>Histórico de manutenções</h3><div className="filters">
+    <label>Filtrar componente<select value={component} onChange={e => setComponent(e.target.value)}><option value="">Todos</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select></label>
+    <label>Filtrar tipo<select value={type} onChange={e => setType(e.target.value)}><option value="">Todos</option>{types.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
+    <label>Desde<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Até<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+  </div><p>{entries.length} manutenções · {costs.length} com custo informado · Total {formatCost(total)}</p>{entries.length === 0 && <p>Nenhuma manutenção encontrada.</p>}{children(entries)}</>;
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
 import { CorrectionEditor, CorrectionHistory, labels, type Editor } from './CorrectionDetails';
 import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
 
@@ -49,6 +50,25 @@ export default function App() {
       setMessage('');
       return true;
     } catch { if (request === currentRequest.current) setMessage('Não foi possível carregar os registros.'); return false; }
+  }
+
+  async function refreshAfterMaintenance(vehicleId: string) {
+    const [garage, data, events, componentData] = await Promise.all([commands.listVehicles({}), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
+    setVehicles(garage.vehicles);
+    if (currentVehicle.current !== vehicleId) return;
+    setRecords(data);
+    setHistory(events.entries);
+    setComponents(componentData.components);
+  }
+
+  async function retryRefresh(vehicleId: string) {
+    setBusy(true);
+    try {
+      await refreshAfterMaintenance(vehicleId);
+      if (currentVehicle.current === vehicleId) setMessage('Registros e garagem atualizados.');
+    } catch {
+      if (currentVehicle.current === vehicleId) setMessage('Não foi possível atualizar os registros e a garagem.');
+    } finally { setBusy(false); }
   }
 
   function editRecord(entityType: EntityType, entityId: string, expectedRevision: number, values: Record<string, string | number | null>) {
@@ -234,14 +254,15 @@ export default function App() {
         )}
         {activeVehicle && showRecords && records && <section className="empty-state">
           <h2>Registros de {activeVehicle.vehicle.nickname}</h2>
-          <button type="button" onClick={() => openRecords(readingVehicle)}>Atualizar registros</button>
+          <button type="button" disabled={busy} onClick={() => retryRefresh(readingVehicle)}>Atualizar registros</button>
+          <MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy} setBusy={setBusy} onSaved={refreshAfterMaintenance} />
           <h3>Leituras</h3>
-          <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
-          <h3>Manutenções</h3>
-          <ul>{history.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : `R$ ${(event.costCents / 100).toFixed(2)}`}
-            <button type="button" onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
-            <ul>{records.actions.filter(item => item.action.eventId === event.eventId).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'} <button type="button" onClick={() => editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: null, ruleVersion: null })}>Corrigir ação</button></li>)}</ul>
-          </li>)}</ul>
+          <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" disabled={busy} onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
+          <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}
+            {event.notes && <p>Observações: {event.notes}</p>}{event.evidenceReference && <p>Comprovante: {event.evidenceReference}</p>}
+            <button type="button" disabled={busy} onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
+            <ul>{records.actions.filter(item => item.action.eventId === event.eventId).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>} <button type="button" disabled={busy} onClick={() => editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: null, ruleVersion: null })}>Corrigir ação</button></li>)}</ul>
+          </li>)}</ul>}</HistoryFilters>
           {editing && <CorrectionEditor editing={editing} setEditing={setEditing} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} />}
           <CorrectionHistory audits={records.audits} components={components} />
         </section>}

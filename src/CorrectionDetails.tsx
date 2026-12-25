@@ -46,9 +46,9 @@ export function CorrectionEditor({ editing, setEditing, components, reason, setR
     }
     return <input value={value} type={key.endsWith('Date') ? 'date' : 'text'} required={['readingDate', 'serviceDate', 'km'].includes(key)} onChange={e => update(key, e.target.value)} />;
   }
-  return <form onSubmit={onSubmit}><h3>Corrigir registro</h3>
+  return <form onSubmit={onSubmit}><h3>Corrigir registro</h3><fieldset disabled={busy}>
     {(Object.entries(editing.values) as [Field, string][]).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => <label key={key}>{fieldLabels[key]}{field(key, value)}</label>)}
     <label>Motivo da correção<input required value={reason} onChange={e => setReason(e.target.value)} /></label>
     <button disabled={busy}>Salvar correção</button><button type="button" disabled={busy} onClick={() => setEditing(null)}>Cancelar</button>
-  </form>;
+  </fieldset></form>;
 }

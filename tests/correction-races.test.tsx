@@ -58,7 +58,7 @@ test('action editor submits the revision paired with displayed action values', a
   });
   fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
   fireEvent.click(await screen.findByRole('button', { name: 'Corrigir ação' }));
-  expect((screen.getByLabelText('Constatações') as HTMLInputElement).value).toBe('new');
+  expect((within(screen.getByRole('button', { name: 'Salvar correção' }).closest('form')!).getByLabelText('Constatações') as HTMLInputElement).value).toBe('new');
   fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ expectedRevision: 2, replacementValues: expect.objectContaining({ findings: 'new' }) }) })));
@@ -111,4 +111,68 @@ test('whitespace optional cost is submitted as null', async () => {
   fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ replacementValues: expect.objectContaining({ costCents: null }) }) })));
+});
+
+test('vehicle selection is locked while a maintenance save is pending', async () => {
+  let finish: (value: unknown) => void = () => {};
+  const pending = new Promise(resolve => { finish = resolve; });
+  desktop(() => Promise.resolve(records('v1')));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Exemplo' } }] });
+    if (name === 'record_maintenance') return pending;
+    return original(name, p);
+  });
+  const buttons = await screen.findAllByRole('button', { name: 'Registros e correções' });
+  fireEvent.click(buttons[0]);
+  fireEvent.change(await screen.findByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'c' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect((buttons[1] as HTMLButtonElement).disabled).toBe(true));
+  expect(invoke).toHaveBeenCalledWith('record_maintenance', expect.objectContaining({ request: expect.objectContaining({ vehicleId: 'v1' }) }));
+  await act(async () => { finish({}); await pending; });
+});
+
+test('retry after a saved maintenance refreshes garage without another write', async () => {
+  let saved = false;
+  let failRefresh = true;
+  desktop(() => Promise.resolve(records('v1')));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Exemplo' } }] });
+    if (name === 'record_maintenance') { saved = true; return Promise.resolve({}); }
+    if (name === 'list_vehicles' && saved) {
+      if (failRefresh) return Promise.reject({ code: 'STORAGE_ERROR' });
+      return Promise.resolve({ vehicles: [{ ...makeVehicle('v1', 'Primeiro'), latestKm: 120 }] });
+    }
+    return original(name, p);
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  fireEvent.change(await screen.findByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'c' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await screen.findByText(/Manutenção salva, mas não foi possível atualizar/);
+  expect((screen.getByLabelText('Quilometragem do serviço') as HTMLInputElement).value).toBe('');
+  failRefresh = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar registros' }));
+  await screen.findByText(/120 km/);
+  expect(invoke.mock.calls.filter(([name]) => name === 'record_maintenance')).toHaveLength(1);
+});
+
+test('history shows service details and Brazilian currency without editing', async () => {
+  desktop(() => Promise.resolve({ ...records('v1'), actions: [{ action: { actionId: 'a', eventId: 'e', vehicleComponentId: 'c', type: 'INSPECTION', findings: 'observado', baselinePrecision: 'EXACT' }, revision: 0 }] }));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Exemplo' } }] });
+    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: 123456, notes: 'nota', evidenceReference: 'recibo', revision: 0 }, actions: [{ vehicleComponentId: 'c', type: 'INSPECTION' }] }] });
+    return original(name, p);
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  expect(await screen.findByText('Observações: nota')).toBeTruthy();
+  expect(screen.getByText('Comprovante: recibo')).toBeTruthy();
+  expect(screen.getByText(/Constatações: observado/)).toBeTruthy();
+  expect(screen.getByText(/Precisão: Exata/)).toBeTruthy();
+  expect(screen.getAllByText(/1\.234,56/).length).toBeGreaterThan(0);
 });

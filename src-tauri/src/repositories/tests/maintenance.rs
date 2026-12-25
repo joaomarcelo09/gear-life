@@ -477,3 +477,45 @@ fn populated_schema_five_upgrades_and_reopens() {
         200
     );
 }
+
+#[test]
+fn demo_upgrade_preserves_existing_vehicles_and_supports_multi_action_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("demo.sqlite3");
+    let mut repository = Repository::open(&path).unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
+    let old = repository.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"old","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo-v2.json"))
+        .unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo-v2.json"))
+        .unwrap();
+    let new = repository.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":2,"nickname":"new","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let old_components = repository
+        .list_components(&request(json!({"vehicleId":old})))
+        .unwrap();
+    let components = repository
+        .list_components(&request(json!({"vehicleId":new})))
+        .unwrap();
+    assert_eq!(old_components.len(), 1);
+    assert_eq!(components.len(), 2);
+    let first = &components[0].component.vehicle_component_id.0;
+    let second = &components[1].component.vehicle_component_id.0;
+    repository.record_maintenance(&request(json!({"vehicleId":new,"serviceDate":"2024-02-01","kilometres":120,"costCents":0,"actions":[{"vehicleComponentId":first,"type":"INSPECTION"},{"vehicleComponentId":second,"type":"REPAIR"}]}))).unwrap();
+    drop(repository);
+    let repository = Repository::open(&path).unwrap();
+    let result = history(&repository, json!({"vehicleId":new}));
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].actions.len(), 2);
+    assert_eq!(result.totals.events_with_cost, 1);
+    assert_eq!(
+        repository
+            .list_components(&request(json!({"vehicleId":old})))
+            .unwrap()
+            .len(),
+        1
+    );
+}
