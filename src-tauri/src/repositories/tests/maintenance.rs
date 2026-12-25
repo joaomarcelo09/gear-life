@@ -64,12 +64,14 @@ fn maintenance_is_atomic_filtered_and_persistent() {
         .vehicle_component_id
         .0
         .clone();
-    let event = json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":120,"costCents":500,"evidenceReference":"receipt","actions":[{"vehicleComponentId":first,"type":"REPLACEMENT","baselinePrecision":"EXACT","ruleId":"normal","ruleVersion":1,"findings":"worn"},{"vehicleComponentId":second,"type":"INSPECTION","baselinePrecision":"APPROXIMATE"}]});
+    let event = json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":120,"costCents":500,"evidenceReference":"receipt","actions":[{"vehicleComponentId":first,"type":"REPLACEMENT","baselinePrecision":"EXACT","findings":"worn"},{"vehicleComponentId":second,"type":"INSPECTION","baselinePrecision":"APPROXIMATE"}]});
     let recorded = repository
         .record_maintenance(&request::<RecordMaintenanceRequest>(event.clone()))
         .unwrap();
     assert_eq!(recorded.actions.len(), 2);
     assert_eq!(recorded.actions[0].rule_version.unwrap().get(), 1);
+    assert_eq!(recorded.actions[0].rule_id.as_ref().unwrap().0, "normal");
+    assert!(recorded.actions[1].rule_id.is_none());
     let mut bad = event.clone();
     bad["actions"][1]["vehicleComponentId"] = json!(foreign);
     assert!(matches!(
@@ -80,10 +82,25 @@ fn maintenance_is_atomic_filtered_and_persistent() {
     empty["actions"] = json!([]);
     assert!(repository.record_maintenance(&request(empty)).is_err());
     let mut invalid_rule = event.clone();
+    invalid_rule["actions"][0]["ruleId"] = json!("normal");
     invalid_rule["actions"][0]["ruleVersion"] = json!(2);
     assert!(repository
         .record_maintenance(&request(invalid_rule))
         .is_err());
+    let mut severe = event.clone();
+    severe["actions"][1]["vehicleComponentId"] = json!(first);
+    severe["actions"][1]["ruleId"] = json!("severe");
+    severe["actions"][1]["ruleVersion"] = json!(1);
+    assert!(matches!(
+        repository.record_maintenance(&request(severe)),
+        Err(StorageError::InvalidAction)
+    ));
+    assert_eq!(
+        history(&repository, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        1
+    );
     let mut earlier = event.clone();
     earlier["serviceDate"] = json!("2024-02-15");
     earlier["kilometres"] = json!(121);
@@ -150,6 +167,138 @@ fn maintenance_is_atomic_filtered_and_persistent() {
     );
     assert_eq!(reopened.entries[0].event, recorded.event);
     assert_eq!(reopened.entries[0].actions, recorded.actions);
+}
+
+#[test]
+fn rule_selection_uses_the_vehicle_profile_and_snapshot() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    let mut catalog: Value =
+        serde_json::from_str(include_str!("../../../fixtures/demo.json")).unwrap();
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    let create: CreateVehicleRequest = request(
+        json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-01-01","usageProfile":"SEVERE"}),
+    );
+    let vehicle = repository
+        .create_vehicle(&create, true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    let component = repository
+        .list_components(&request::<ListComponentsRequest>(
+            json!({"vehicleId":vehicle}),
+        ))
+        .unwrap()[0]
+        .component
+        .vehicle_component_id
+        .0
+        .clone();
+    catalog["version"] = json!(2);
+    catalog["templates"][0]["template"]["version"] = json!(2);
+    catalog["components"][0]["definition"]["templateVersion"] = json!(2);
+    catalog["rules"][1]["version"] = json!(2);
+    repository.import_catalog(&catalog.to_string()).unwrap();
+    let mut event = json!({"vehicleId":vehicle,"serviceDate":"2024-01-02","kilometres":100,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]});
+    let recorded = repository
+        .record_maintenance(&request(event.clone()))
+        .unwrap();
+    assert_eq!(recorded.actions[0].rule_id.as_ref().unwrap().0, "severe");
+    assert_eq!(recorded.actions[0].rule_version.unwrap().get(), 1);
+    event["actions"][0]["ruleId"] = json!("severe");
+    event["actions"][0]["ruleVersion"] = json!(1);
+    repository
+        .record_maintenance(&request(event.clone()))
+        .unwrap();
+    event["actions"][0]["ruleVersion"] = json!(2);
+    assert!(matches!(
+        repository.record_maintenance(&request(event)),
+        Err(StorageError::InvalidAction)
+    ));
+}
+
+#[test]
+fn services_and_readings_validate_every_observation() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
+    let create: CreateVehicleRequest = request(
+        json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-01-01"}),
+    );
+    for first_is_service in [true, false] {
+        let vehicle = repository
+            .create_vehicle(&create, true)
+            .unwrap()
+            .vehicle
+            .vehicle_id
+            .0;
+        let component = repository
+            .list_components(&request::<ListComponentsRequest>(
+                json!({"vehicleId":vehicle}),
+            ))
+            .unwrap()[0]
+            .component
+            .vehicle_component_id
+            .0
+            .clone();
+        let service = |date: &str, km| {
+            request::<RecordMaintenanceRequest>(
+                json!({"vehicleId":vehicle,"serviceDate":date,"kilometres":km,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}),
+            )
+        };
+        let reading = |date: &str, km| {
+            request::<RecordOdometerRequest>(
+                json!({"vehicleId":vehicle,"readingDate":date,"kilometres":km}),
+            )
+        };
+        if first_is_service {
+            repository
+                .record_maintenance(&service("2024-01-03", 1200))
+                .unwrap();
+            repository
+                .record_odometer(&reading("2024-01-03", 1600))
+                .unwrap();
+        } else {
+            repository
+                .record_odometer(&reading("2024-01-03", 1200))
+                .unwrap();
+            repository
+                .record_maintenance(&service("2024-01-03", 1600))
+                .unwrap();
+        }
+        assert!(matches!(
+            repository.record_maintenance(&service("2024-01-02", 1400)),
+            Err(StorageError::ChronologyConflict)
+        ));
+        assert!(matches!(
+            repository.record_odometer(&reading("2024-01-02", 1400)),
+            Err(StorageError::ChronologyConflict)
+        ));
+        assert!(matches!(
+            repository.record_maintenance(&service("2024-01-03", 900)),
+            Err(StorageError::ChronologyConflict)
+        ));
+        assert!(matches!(
+            repository.record_odometer(&reading("2024-01-03", 900)),
+            Err(StorageError::ChronologyConflict)
+        ));
+        repository
+            .record_maintenance(&service("2024-01-02", 1200))
+            .unwrap();
+        repository
+            .record_odometer(&reading("2024-01-03", 1600))
+            .unwrap();
+        assert_eq!(
+            repository.get_vehicle(&vehicle).unwrap().latest_km.get(),
+            1600
+        );
+        assert_eq!(
+            history(&repository, json!({"vehicleId":vehicle}))
+                .totals
+                .event_count,
+            2
+        );
+    }
 }
 
 #[test]

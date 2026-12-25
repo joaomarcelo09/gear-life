@@ -132,7 +132,7 @@ fn requests_reject_invalid_readings() {
 }
 
 #[test]
-fn readings_use_same_day_maximum_and_every_later_observation() {
+fn readings_reject_same_day_decrease_and_every_later_observation() {
     let mut repository = Repository::open_in_memory().unwrap();
     repository
         .import_catalog(include_str!("../../../fixtures/demo.json"))
@@ -149,12 +149,14 @@ fn readings_use_same_day_maximum_and_every_later_observation() {
     repository
         .record_odometer(&reading(&vehicle, "2024-03-01", 1600))
         .unwrap();
-    repository
-        .record_odometer(&reading(&vehicle, "2024-02-15", 1500))
-        .unwrap();
-    repository
-        .record_odometer(&reading(&vehicle, "2024-03-01", 900))
-        .unwrap();
+    assert!(matches!(
+        repository.record_odometer(&reading(&vehicle, "2024-02-15", 1500)),
+        Err(StorageError::ChronologyConflict)
+    ));
+    assert!(matches!(
+        repository.record_odometer(&reading(&vehicle, "2024-03-01", 900)),
+        Err(StorageError::ChronologyConflict)
+    ));
     repository
         .record_odometer(&reading(&vehicle, "2024-02-15", 1200))
         .unwrap();
@@ -169,7 +171,7 @@ fn readings_use_same_day_maximum_and_every_later_observation() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(count, 7);
+    assert_eq!(count, 5);
 }
 
 #[test]

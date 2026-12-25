@@ -12,18 +12,14 @@ pub(super) fn validate_chronology(
     date: &str,
     km: u64,
 ) -> Result<(), StorageError> {
-    let mut statement = connection.prepare("SELECT date, max(km) FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1) GROUP BY date ORDER BY date")?;
+    let mut statement = connection.prepare("SELECT date, km FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1)")?;
     let observations = statement.query_map([vehicle], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
     })?;
-    let observations = observations.collect::<Result<Vec<_>, _>>()?;
-    let effective = observations
-        .iter()
-        .find(|(day, _)| day == date)
-        .map_or(km, |(_, value)| km.max(*value));
-    for (observed_date, observed_km) in observations {
-        if (observed_date.as_str() < date && effective < observed_km)
-            || (observed_date.as_str() > date && effective > observed_km)
+    for observation in observations {
+        let (observed_date, observed_km) = observation?;
+        if (observed_date.as_str() <= date && km < observed_km)
+            || (observed_date.as_str() > date && km > observed_km)
         {
             return Err(StorageError::ChronologyConflict);
         }
@@ -88,23 +84,22 @@ impl Repository {
         let mut actions = Vec::new();
         let mut affected = Vec::new();
         for input in &request.actions {
-            let component: Option<(i64, String)> = transaction.query_row("SELECT snapshot_id, definition_id FROM vehicle_components WHERE id=?1 AND vehicle_id=?2", params![input.vehicle_component_id.0, request.vehicle_id.0], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-            let (snapshot, definition) = component.ok_or(StorageError::InvalidAction)?;
-            let rule = match (&input.rule_id, input.rule_version) {
-                (None, None) => None,
-                (Some(rule_id), Some(version)) => {
-                    let data: Option<String> = transaction.query_row("SELECT data FROM catalog_rules WHERE snapshot_id=?1 AND external_id=?2 AND component_id=?3", params![snapshot, rule_id.0, definition], |row| row.get(0)).optional()?;
-                    let rule: ReferenceRule = parse(
-                        serde_json::from_str(&data.ok_or(StorageError::InvalidAction)?)
-                            .map_err(|e| StorageError::Catalog(e.to_string()))?,
-                    )?;
-                    if rule.version != version {
-                        return Err(StorageError::InvalidAction);
-                    }
-                    Some(rule)
-                }
+            let component: Option<(i64, String, String)> = transaction.query_row("SELECT v.snapshot_id, c.definition_id, v.usage_profile FROM vehicle_components c JOIN vehicles v ON v.id=c.vehicle_id AND v.snapshot_id=c.snapshot_id WHERE c.id=?1 AND v.id=?2", params![input.vehicle_component_id.0, request.vehicle_id.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+            let (snapshot, definition, profile) = component.ok_or(StorageError::InvalidAction)?;
+            let data: Option<String> = transaction.query_row("SELECT data FROM catalog_rules WHERE snapshot_id=?1 AND component_id=?2 AND json_extract(data, '$.usageProfile')=?3", params![snapshot, definition, profile], |row| row.get(0)).optional()?;
+            let rule: Option<ReferenceRule> = data
+                .map(|data| {
+                    let value = serde_json::from_str(&data)
+                        .map_err(|e| StorageError::Catalog(e.to_string()))?;
+                    parse(value)
+                })
+                .transpose()?;
+            match (&input.rule_id, input.rule_version, &rule) {
+                (None, None, _) => {}
+                (Some(id), Some(version), Some(rule))
+                    if *id == rule.rule_id && version == rule.version => {}
                 _ => return Err(StorageError::InvalidAction),
-            };
+            }
             let action_id = id(&transaction)?;
             let action: MaintenanceAction = parse(
                 json!({"actionId":action_id,"eventId":event_id,"vehicleComponentId":input.vehicle_component_id,"type":input.r#type,"findings":input.findings,"baselinePrecision":input.baseline_precision.unwrap_or(BaselinePrecision::Unknown),"ruleId":rule.as_ref().map(|r| &r.rule_id),"ruleVersion":rule.as_ref().map(|r| r.version)}),
