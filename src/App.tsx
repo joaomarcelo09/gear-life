@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { commands, type VehicleSummary, type VehicleTemplate } from './commands';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { CorrectionEditor, CorrectionHistory, labels, type Editor } from './CorrectionDetails';
+import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
 
 function identity(template: VehicleTemplate, demo = false) {
   if (demo) return `${template.make} ${template.model} · modelo fictício`;
@@ -20,6 +21,76 @@ export default function App() {
   const [readingDate, setReadingDate] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [records, setRecords] = useState<Contracts['correction_records'][1] | null>(null);
+  const [components, setComponents] = useState<Contracts['list_components'][1]['components']>([]);
+  const [history, setHistory] = useState<Contracts['list_maintenance_history'][1]['entries']>([]);
+  const [editing, setEditing] = useState<Editor | null>(null);
+  const [reason, setReason] = useState('');
+  const [showRecords, setShowRecords] = useState(false);
+
+  const currentRequest = useRef(0);
+  const currentVehicle = useRef('');
+  async function openRecords(vehicleId: string) {
+    const request = ++currentRequest.current;
+    currentVehicle.current = vehicleId;
+    setReadingVehicle(vehicleId);
+    setShowRecords(true);
+    setEditing(null);
+    setRecords(null);
+    setHistory([]);
+    setComponents([]);
+    setReason('');
+    try {
+      const [data, events, componentData] = await Promise.all([commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
+      if (request !== currentRequest.current) return;
+      setComponents(componentData.components);
+      setRecords(data);
+      setHistory(events.entries);
+      setMessage('');
+      return true;
+    } catch { if (request === currentRequest.current) setMessage('Não foi possível carregar os registros.'); return false; }
+  }
+
+  function editRecord(entityType: EntityType, entityId: string, expectedRevision: number, values: Record<string, string | number | null>) {
+    setEditing({ entityType, entityId, expectedRevision, values: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value === null ? '' : String(value)])) });
+    setReason('');
+  }
+
+  async function correct(event: FormEvent) {
+    event.preventDefault();
+    if (!editing || currentVehicle.current !== readingVehicle || !records) return;
+    const values: Record<string, string | number | null> = { ...editing.values };
+    for (const key of ['km', 'costCents', 'ruleVersion']) {
+      if (key in values) {
+        const value = String(values[key]).trim();
+        if (value === '' && key !== 'km') values[key] = null;
+        else if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) { setMessage('Informe números inteiros válidos.'); return; }
+        else values[key] = Number(value);
+      }
+    }
+    for (const key of ['notes', 'evidenceReference', 'findings', 'ruleId']) if (values[key] === '') values[key] = null;
+    setBusy(true);
+    try {
+      await commands.correctRecord({ entityType: editing.entityType, entityId: editing.entityId, expectedRevision: editing.expectedRevision, replacementValues: values as ReplacementValues, reason });
+      if (currentVehicle.current === readingVehicle) {
+        setEditing(null);
+        setRecords(null);
+      }
+      try {
+        const garage = await commands.listVehicles({});
+        setVehicles(garage.vehicles);
+        if (currentVehicle.current === readingVehicle) {
+          const refreshed = await openRecords(readingVehicle);
+          if (!refreshed && currentVehicle.current === readingVehicle) setMessage('Correção salva, mas não foi possível atualizar os registros.');
+        }
+      } catch {
+        if (currentVehicle.current === readingVehicle) setMessage('Correção salva, mas não foi possível atualizar a garagem.');
+      }
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      setMessage(code === 'REVISION_CONFLICT' ? 'O registro foi alterado. Atualize os registros e tente novamente.' : code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : 'Não foi possível corrigir. Confira os campos, o motivo e a ação selecionada.');
+    } finally { setBusy(false); }
+  }
   const [backupMessage, setBackupMessage] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const load = useCallback(() => {
@@ -80,7 +151,12 @@ export default function App() {
   const activeVehicle = vehicles.find(item => item.vehicle.vehicleId === readingVehicle);
 
   function selectReadingVehicle(vehicleId: string) {
+    currentRequest.current++;
+    currentVehicle.current = vehicleId;
+    setRecords(null);
+    setEditing(null);
     setReadingVehicle(vehicleId);
+    setShowRecords(false);
     setReadingKm('');
     setReadingDate('');
     setMessage('');
@@ -133,13 +209,14 @@ export default function App() {
                   <p>{identity(item.template, demo)}</p>
                   <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
                   <button type="button" disabled={busy} onClick={() => selectReadingVehicle(item.vehicle.vehicleId)}>Registrar leitura</button>
+                  <button type="button" disabled={busy} onClick={() => openRecords(item.vehicle.vehicleId)}>Registros e correções</button>
                 </li>
               ))}
             </ul>
           )}
         </section>
         {message && <p role="alert">{message}</p>}
-        {activeVehicle && (
+        {activeVehicle && !showRecords && (
           <section className="empty-state">
             <h2>Nova leitura</h2>
             <p>{activeVehicle.vehicle.nickname} · {identity(activeVehicle.template, demo)}</p>
@@ -155,6 +232,19 @@ export default function App() {
             </form>
           </section>
         )}
+        {activeVehicle && showRecords && records && <section className="empty-state">
+          <h2>Registros de {activeVehicle.vehicle.nickname}</h2>
+          <button type="button" onClick={() => openRecords(readingVehicle)}>Atualizar registros</button>
+          <h3>Leituras</h3>
+          <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
+          <h3>Manutenções</h3>
+          <ul>{history.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : `R$ ${(event.costCents / 100).toFixed(2)}`}
+            <button type="button" onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
+            <ul>{records.actions.filter(item => item.action.eventId === event.eventId).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'} <button type="button" onClick={() => editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: null, ruleVersion: null })}>Corrigir ação</button></li>)}</ul>
+          </li>)}</ul>
+          {editing && <CorrectionEditor editing={editing} setEditing={setEditing} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} />}
+          <CorrectionHistory audits={records.audits} components={components} />
+        </section>}
         <section className="empty-state">
           {templates.length === 0 ? (
             <>

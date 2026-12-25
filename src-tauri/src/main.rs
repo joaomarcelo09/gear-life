@@ -28,6 +28,7 @@ fn main() {
             record_maintenance,
             list_maintenance_history,
             correct_record,
+            correction_records,
             export_backup
         ])
         .run(tauri::generate_context!())

@@ -1,5 +1,7 @@
+mod corrections;
 mod garage;
 mod maintenance;
+pub use corrections::CorrectionRecords;
 
 use std::fmt;
 use std::path::Path;
@@ -21,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/003_catalog_snapshots.sql"),
     include_str!("../../../migrations/004_garage.sql"),
     include_str!("../../../migrations/005_maintenance.sql"),
+    include_str!("../../../migrations/006_corrections.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -33,6 +36,7 @@ pub enum StorageError {
     UnsupportedTemplate,
     ChronologyConflict,
     InvalidAction,
+    RevisionConflict,
     ForeignKeysUnavailable,
     RecursiveTriggersUnavailable,
     UnsupportedSchema { found: u32, supported: u32 },
@@ -45,6 +49,7 @@ impl fmt::Display for StorageError {
             Self::Catalog(error) => write!(formatter, "catalog error: {error}"),
             Self::NotFound => write!(formatter, "record not found"),
             Self::UnsupportedTemplate => write!(formatter, "unsupported template"),
+            Self::RevisionConflict => write!(formatter, "stale revision"),
             Self::InvalidAction => write!(formatter, "invalid maintenance action"),
             Self::ChronologyConflict => write!(formatter, "contradictory reading"),
             Self::ForeignKeysUnavailable => {

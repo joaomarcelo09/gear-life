@@ -107,7 +107,7 @@ impl Repository {
             let action_type = serde_json::to_value(input.r#type)
                 .map_err(|e| StorageError::Catalog(e.to_string()))?;
             transaction.execute(
-                "INSERT INTO maintenance_actions VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                "INSERT INTO maintenance_actions (id,event_id,component_id,action_type,snapshot_id,rule_id,data) VALUES (?1,?2,?3,?4,?5,?6,?7)",
                 params![
                     action_id,
                     event_id,

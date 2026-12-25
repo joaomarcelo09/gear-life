@@ -130,6 +130,11 @@ macro_rules! command {
 fn garage_error(error: StorageError) -> IpcError {
     let (code, field, message) = match error {
         StorageError::NotFound => ("NOT_FOUND", "vehicleId", "Veículo não encontrado"),
+        StorageError::RevisionConflict => (
+            "REVISION_CONFLICT",
+            "expectedRevision",
+            "O registro foi alterado. Atualize e tente novamente",
+        ),
         StorageError::InvalidAction => ("INVALID_VALUE", "actions", "Ação de manutenção inválida"),
         StorageError::UnsupportedTemplate => ("INVALID_VALUE", "templateId", "Modelo indisponível"),
         StorageError::ChronologyConflict => (
@@ -258,12 +263,28 @@ pub fn list_maintenance_history(
     }
     database.with_repository(|r| r.list_maintenance_history(&request).map_err(garage_error))
 }
-command!(
-    correct_record,
-    CorrectRecordRequest,
-    CorrectRecordResponse,
-    |r| r.validate(&today())
-);
+#[tauri::command]
+pub fn correct_record(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<CorrectRecordResponse, IpcError> {
+    let request: CorrectRecordRequest = decode(request)?;
+    request.validate(&today())?;
+    database.with_repository(|r| r.correct_record(&request).map_err(garage_error))
+}
+
+#[tauri::command]
+pub fn correction_records(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<gear_life_repositories::CorrectionRecords, IpcError> {
+    let request: GetVehicleRequest = decode(request)?;
+    required(&request.vehicle_id.0, "vehicleId")?;
+    database.with_repository(|r| {
+        r.correction_records(&request.vehicle_id.0)
+            .map_err(garage_error)
+    })
+}
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackupRequest {}
@@ -611,6 +632,7 @@ mod tests {
                 record_maintenance,
                 list_maintenance_history,
                 correct_record,
+                correction_records,
                 export_backup
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -631,6 +653,7 @@ mod tests {
             "record_maintenance",
             "list_maintenance_history",
             "correct_record",
+            "correction_records",
             "export_backup",
         ];
         for command in commands {
@@ -680,7 +703,6 @@ mod tests {
         .unwrap();
         let parsed: RecordMaintenanceRequest = decode(Some(fixture.clone())).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), fixture);
-        assert_eq!(correct_record(Some(json!({"entityType":"VEHICLE", "entityId":"v", "expectedRevision":0, "replacementValues":{"nickname":"n", "usageProfile":null}, "reason":"fix"}))).unwrap_err().code, "NOT_IMPLEMENTED");
         assert!(export_selected(&Database::new(None), None)
             .unwrap()
             .is_none());
