@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ProjectionDetails, Projections } from '../src/Projections';
 import type { Projection, VehicleSummary } from '../src/commands';
@@ -149,4 +149,83 @@ test('hides stale projections after refresh failure and ignores superseded failu
   rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={3} />);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.queryByText('Progresso da referência: 30%')).toBeNull();
+});
+
+test.each(['external first', 'declaration first'] as const)('refreshes after overlapping declaration and external refresh: %s', async order => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL', templateVersion: 1 } } as VehicleSummary;
+  let finishSave: () => void = () => {};
+  let finishExternal: (value: unknown) => void = () => {};
+  let finishLatest: (value: unknown) => void = () => {};
+  let count = 0;
+  invoke.mockImplementation((name: string) => {
+    if (name === 'declare_baseline') return new Promise<void>(resolve => { finishSave = resolve; });
+    if (name === 'get_vehicle_projections') {
+      count++;
+      if (count === 2) return new Promise(resolve => { finishExternal = resolve; });
+      if (count === 3) return new Promise(resolve => { finishLatest = resolve; });
+      return Promise.resolve({ projections: [{ ...base, progress: 20 }] });
+    }
+    return Promise.resolve(name === 'correction_records' ? { baselines: [] } : { components: [] });
+  });
+  const { rerender } = render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={0} />);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
+  rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={1} />);
+  await waitFor(() => expect(count).toBe(2));
+  if (order === 'external first') {
+    await act(async () => { finishExternal({ projections: [{ ...base, progress: 30 }] }); });
+    expect(screen.getByText('Progresso da referência: 30%')).toBeTruthy();
+  }
+  await act(async () => { finishSave(); });
+  await waitFor(() => expect(count).toBe(3));
+  expect(screen.queryByText('Progresso da referência: 20%')).toBeNull();
+  expect(screen.queryByText('Progresso da referência: 30%')).toBeNull();
+  await act(async () => { finishLatest({ projections: [{ ...base, progress: 40 }] }); });
+  expect(await screen.findByText('Progresso da referência: 40%')).toBeTruthy();
+  if (order === 'declaration first') {
+    await act(async () => { finishExternal({ projections: [{ ...base, progress: 30 }] }); });
+    expect(screen.getByText('Progresso da referência: 40%')).toBeTruthy();
+  }
+});
+
+test('a save for a previous vehicle cannot invalidate the current vehicle', async () => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL', templateVersion: 1 } } as VehicleSummary;
+  const other = { vehicle: { ...vehicle.vehicle, vehicleId: 'other', nickname: 'Outro' } } as VehicleSummary;
+  let finishSave: () => void = () => {};
+  invoke.mockImplementation((name: string) => {
+    if (name === 'declare_baseline') return new Promise<void>(resolve => { finishSave = resolve; });
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [base] });
+    return Promise.resolve(name === 'correction_records' ? { baselines: [] } : { components: [] });
+  });
+  const { rerender } = render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
+  rerender(<Projections vehicle={other} demo={false} onClose={() => {}} />);
+  await waitFor(() => expect(invoke.mock.calls.filter(([name]) => name === 'get_vehicle_projections')).toHaveLength(2));
+  await act(async () => { finishSave(); });
+  expect(invoke.mock.calls.filter(([name]) => name === 'get_vehicle_projections')).toHaveLength(2);
+  expect(await screen.findByText('Referências de Outro')).toBeTruthy();
+});
+
+test('a failed refresh after a declaration offers a retry without showing stale data', async () => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL', templateVersion: 1 } } as VehicleSummary;
+  let count = 0;
+  invoke.mockImplementation((name: string) => {
+    if (name === 'get_vehicle_projections') {
+      count++;
+      if (count === 2) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ projections: [{ ...base, progress: count === 1 ? 20 : 40 }] });
+    }
+    return Promise.resolve(name === 'correction_records' ? { baselines: [] } : { components: [] });
+  });
+  render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByText('Progresso da referência: 20%')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+  expect(await screen.findByText('Progresso da referência: 40%')).toBeTruthy();
 });

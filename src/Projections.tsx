@@ -63,7 +63,7 @@ export function ProjectionDetails({ projection: p }: { projection: Projection })
   </div>;
 }
 
-function BaselineForm({ p, baseline, reload }: { p: Projection; baseline: Baseline | null; reload: () => Promise<void> }) {
+function BaselineForm({ p, baseline, reload }: { p: Projection; baseline: Baseline | null; reload: () => void }) {
   const [date, setDate] = useState(baseline?.date ?? '');
   const [km, setKm] = useState(baseline?.km == null ? '' : String(baseline.km));
   const [purpose, setPurpose] = useState<'SERVICE' | 'INSTALLATION'>(baseline?.purpose ?? (p.strategy === 'THEORETICAL_LIFESPAN' ? 'INSTALLATION' : 'SERVICE'));
@@ -78,7 +78,7 @@ function BaselineForm({ p, baseline, reload }: { p: Projection; baseline: Baseli
     try {
       if (baseline) await commands.correctRecord({ entityType: 'BASELINE_DECLARATION', entityId: baseline.baselineId, expectedRevision: baseline.revision, replacementValues: { purpose, date: date || null, km: km ? Number(km) : null, precision: baseline.precision, origin: 'USER_DECLARATION' }, reason });
       else await commands.declareBaseline({ vehicleComponentId: p.vehicleComponentId, purpose, date: date || null, km: km ? Number(km) : null, precision: 'APPROXIMATE' });
-      try { await reload(); setMessage('Premissa salva.'); } catch { setMessage('Premissa salva, mas não foi possível atualizar as referências.'); }
+      reload(); setMessage('Premissa salva.');
     } catch (error) { const detail = (error as { message?: string }).message; setMessage(`Não foi possível salvar a premissa. ${detail || 'Confira os valores e a sequência dos registros.'}`); }
     finally { setBusy(false); }
   }
@@ -92,7 +92,7 @@ function BaselineForm({ p, baseline, reload }: { p: Projection; baseline: Baseli
   </fieldset></form>;
 }
 
-function Assumptions({ p, baselines, reload }: { p: Projection; baselines: Baseline[]; reload: () => Promise<void> }) {
+function Assumptions({ p, baselines, reload }: { p: Projection; baselines: Baseline[]; reload: () => void }) {
   const [lifespan, setLifespan] = useState(p.userReference ? String(p.userReference.lifespanKm) : '');
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
@@ -104,7 +104,7 @@ function Assumptions({ p, baselines, reload }: { p: Projection; baselines: Basel
     try {
       if (p.userReference) await commands.correctRecord({ entityType: 'USER_REFERENCE', entityId: p.userReference.referenceId, expectedRevision: p.userReference.revision, replacementValues: { lifespanKm: Number(lifespan) }, reason });
       else await commands.setUserReference({ vehicleComponentId: p.vehicleComponentId, lifespanKm: Number(lifespan) });
-      try { await reload(); setMessage('Premissa salva.'); } catch { setMessage('Premissa salva, mas não foi possível atualizar as referências.'); }
+      reload(); setMessage('Premissa salva.');
     } catch (error) { const detail = (error as { message?: string }).message; setMessage(`Não foi possível salvar a premissa. ${detail || 'Confira os valores e a sequência dos registros.'}`); }
     finally { setBusy(false); }
   }
@@ -121,24 +121,31 @@ function Assumptions({ p, baselines, reload }: { p: Projection; baselines: Basel
 }
 
 export function Projections({ vehicle, demo, onClose, refreshVersion = 0 }: { vehicle: VehicleSummary; demo: boolean; onClose: () => void; refreshVersion?: number }) {
-  const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; version: number } | null>(null);
+  const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; version: number; declarationVersion: number; vehicleId: string } | null>(null);
+  const [declarationVersion, setDeclarationVersion] = useState(0);
   const [error, setError] = useState('');
   const request = useRef(0);
+  const vehicleId = vehicle.vehicle.vehicleId;
+  const currentVehicle = useRef(vehicleId);
+  currentVehicle.current = vehicleId;
+  const invalidate = useCallback(() => {
+    if (currentVehicle.current === vehicleId) setDeclarationVersion(version => version + 1);
+  }, [vehicleId]);
   const load = useCallback(async () => {
     const current = ++request.current;
     setData(null);
     setError('');
     try {
       const [projections, components, records] = await Promise.all([commands.getVehicleProjections({ vehicleId: vehicle.vehicle.vehicleId }), commands.listComponents({ vehicleId: vehicle.vehicle.vehicleId }), commands.correctionRecords({ vehicleId: vehicle.vehicle.vehicleId })]);
-      if (current === request.current) setData({ projections: projections.projections, components: components.components, baselines: records.baselines ?? [], version: refreshVersion });
+      if (current === request.current) setData({ projections: projections.projections, components: components.components, baselines: records.baselines ?? [], version: refreshVersion, declarationVersion, vehicleId });
     } catch (error) {
       if (current !== request.current) return;
       setError('Não foi possível carregar as referências.');
       throw error;
     }
-  }, [vehicle.vehicle.vehicleId, refreshVersion]);
+  }, [vehicleId, refreshVersion, declarationVersion]);
   useEffect(() => { load().catch(() => {}); return () => { request.current++; }; }, [load]);
-  const currentData = data?.version === refreshVersion ? data : null;
+  const currentData = data?.version === refreshVersion && data.declarationVersion === declarationVersion && data.vehicleId === vehicleId ? data : null;
   return <section className="empty-state"><h2>Referências de {vehicle.vehicle.nickname}</h2><button type="button" onClick={onClose}>Fechar referências</button>
     <p>Perfil fixado: {formatProfile(vehicle.vehicle.usageProfile)} · Versão do modelo fixado: {vehicle.vehicle.templateVersion}</p>
     {demo && <p>Exemplos fictícios para demonstração, sem aplicação verificada.</p>}
@@ -146,7 +153,7 @@ export function Projections({ vehicle, demo, onClose, refreshVersion = 0 }: { ve
     {!currentData && !error && <p>Carregando referências...</p>}
     {currentData && <><p>{currentData.projections.length} componentes · {currentData.projections.filter(p => p.trackingState !== 'UNKNOWN').length} acompanhados · {currentData.projections.filter(p => p.scheduleState === 'UNKNOWN').length} sem situação conhecida</p>
       {currentData.projections.length === 0 && <p>Nenhum componente disponível.</p>}
-      {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'}</h3><ProjectionDetails projection={p} /><Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={load} /></article>)}
+      {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'}</h3><ProjectionDetails projection={p} /><Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={invalidate} /></article>)}
     </>}
   </section>;
 }
