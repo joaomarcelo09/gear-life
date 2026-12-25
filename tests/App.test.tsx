@@ -8,6 +8,21 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 beforeEach(() => { invoke.mockReset(); });
 afterEach(cleanup);
 
+test('shows backup metadata, cancellation and actionable failures', async () => {
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
+  render(<App />);
+  const button = await screen.findByRole('button', { name: 'Exportar cópia' });
+  invoke.mockResolvedValueOnce({ destination: '/chosen/backup.sqlite3', schemaVersion: 4, exportedAt: '2026-01-01T00:00:00Z' });
+  fireEvent.click(button);
+  expect(await screen.findByText(/\/chosen\/backup.sqlite3 · versão 4/)).toBeTruthy();
+  invoke.mockResolvedValueOnce(null);
+  fireEvent.click(button);
+  expect(await screen.findByText('Exportação cancelada.')).toBeTruthy();
+  invoke.mockRejectedValueOnce({ message: 'Escolha outro nome ou local.' });
+  fireEvent.click(button);
+  expect(await screen.findByText('Escolha outro nome ou local.')).toBeTruthy();
+});
+
 test('renders an empty catalog after initialization', async () => {
   invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
   render(<App />);

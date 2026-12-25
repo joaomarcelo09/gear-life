@@ -35,7 +35,7 @@ export type Contracts = {
   record_maintenance: [{ vehicleId: string; serviceDate: string; kilometres: number; costCents?: number | null; notes?: string | null; evidenceReference?: string | null; actions: { vehicleComponentId: string; type: ActionType; findings?: string | null }[] }, { event: MaintenanceEvent; actions: MaintenanceAction[]; affectedComponentIds: string[] }];
   list_maintenance_history: [{ vehicleId: string; componentId?: string | null; actionType?: ActionType | null; fromDate?: string | null; toDate?: string | null; pagination?: { offset: number; limit: number } | null }, { entries: { event: MaintenanceEvent; actions: MaintenanceAction[] }[]; totals: { eventCount: number; costCents: number; eventsWithCost: number } }];
   correct_record: [{ entityType: EntityType; entityId: string; expectedRevision: number; replacementValues: ReplacementValues; reason: string }, { revision: number; auditId: string; affectedEntityIds: string[] }];
-  export_backup: [{ destination: string }, { destination: string; schemaVersion: number; exportedAt: string }];
+  export_backup: [{}, { destination: string; schemaVersion: number; exportedAt: string } | null];
 };
 
 function call<K extends keyof Contracts>(name: K, request: Contracts[K][0]): Promise<Contracts[K][1]> {

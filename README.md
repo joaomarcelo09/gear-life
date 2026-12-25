@@ -28,7 +28,10 @@ The desktop host initializes its database in the application data directory and 
 | `create_vehicle`, `get_vehicle`, `list_components` | Validates requests; returns `NOT_IMPLEMENTED` | M3 |
 | `record_odometer`, `record_maintenance`, `list_maintenance_history`, `correct_record` | Validates requests; returns `NOT_IMPLEMENTED` | M3 |
 | `get_component_projection`, `get_vehicle_projections` | Validates requests; returns `NOT_IMPLEMENTED` | M4 |
-| `export_backup` | Validates request; returns `NOT_IMPLEMENTED` | M7 |
+
+## Cópias de segurança
+
+Use **Exportar cópia** para escolher onde salvar uma cópia SQLite independente dos dados locais confirmados, incluindo todas as tabelas, histórico e configurações disponíveis. Arquivos existentes não são substituídos; escolha outro nome. A cópia de demonstração contém apenas os dados da demonstração. O arquivo pode conter informações pessoais e não é criptografado pelo aplicativo: guarde-o em local seguro e controle com quem o compartilha. A exportação não envia dados pela rede nem restaura cópias.
 
 Before claiming M1 complete, run the domain and repository tests using their independent manifests, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo check --manifest-path src-tauri/Cargo.toml`, `npm run typecheck`, `npm test`, and `npm run build`. In a provisioned graphical desktop, use an isolated application data directory, launch twice and verify the empty catalog persists. Also make the database inaccessible, verify the error and retry states, and confirm existing data remains intact. These desktop gates require a graphical environment and have not been verified in this worktree.
 

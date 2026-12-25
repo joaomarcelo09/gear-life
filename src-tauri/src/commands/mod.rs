@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use gear_life_domain::*;
-use gear_life_repositories::{Repository, StorageError};
+use gear_life_repositories::{BackupError, Repository, StorageError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -259,12 +259,77 @@ command!(
     CorrectRecordResponse,
     |r| r.validate(&today())
 );
-command!(
-    export_backup,
-    ExportBackupRequest,
-    ExportBackupResponse,
-    |r| required(&r.destination, "destination")
-);
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupRequest {}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupResponse {
+    destination: String,
+    schema_version: u32,
+    exported_at: String,
+}
+
+fn backup_error(error: BackupError) -> IpcError {
+    let (code, message) = match error {
+        BackupError::ActiveTransaction => (
+            "BACKUP_BUSY",
+            "Conclua as alterações pendentes e tente novamente.",
+        ),
+        BackupError::DestinationExists => (
+            "BACKUP_EXISTS",
+            "O arquivo já existe. Escolha outro nome ou local.",
+        ),
+        BackupError::Destination => (
+            "BACKUP_DESTINATION",
+            "Não foi possível gravar no local escolhido. Verifique o acesso e o espaço disponível.",
+        ),
+        BackupError::Snapshot => (
+            "BACKUP_INVALID",
+            "Não foi possível criar ou validar a cópia. Tente novamente.",
+        ),
+    };
+    IpcError {
+        code: code.into(),
+        field: None,
+        message: message.into(),
+    }
+}
+
+fn export_selected(
+    database: &Database,
+    destination: Option<PathBuf>,
+) -> Result<Option<BackupResponse>, IpcError> {
+    let Some(destination) = destination else {
+        return Ok(None);
+    };
+    let version = database.with_repository(|repository| {
+        repository.export_backup(&destination).map_err(backup_error)
+    })?;
+    Ok(Some(BackupResponse {
+        destination: destination.to_string_lossy().into_owned(),
+        schema_version: version,
+        exported_at: chrono::Utc::now().to_rfc3339(),
+    }))
+}
+
+#[tauri::command]
+pub async fn export_backup(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<Option<BackupResponse>, IpcError> {
+    let _: BackupRequest = decode(request)?;
+    let destination = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Exportar cópia local")
+            .set_file_name("gear-life-backup.sqlite3")
+            .save_file()
+    })
+    .await
+    .map_err(|_| backup_error(BackupError::Destination))?;
+    export_selected(&database, destination)
+}
 
 #[cfg(test)]
 mod tests {
@@ -389,12 +454,9 @@ mod tests {
             "NOT_IMPLEMENTED"
         );
         assert_eq!(correct_record(Some(json!({"entityType":"VEHICLE", "entityId":"v", "expectedRevision":0, "replacementValues":{"nickname":"n", "usageProfile":null}, "reason":"fix"}))).unwrap_err().code, "NOT_IMPLEMENTED");
-        assert_eq!(
-            export_backup(Some(json!({"destination":"backup"})))
-                .unwrap_err()
-                .code,
-            "NOT_IMPLEMENTED"
-        );
+        assert!(export_selected(&Database::new(None), None)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
