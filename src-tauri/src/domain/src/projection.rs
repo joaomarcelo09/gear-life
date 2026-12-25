@@ -1,5 +1,6 @@
 use chrono::{Months, NaiveDate};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 use crate::*;
 
@@ -70,12 +71,27 @@ fn declaration_baseline(baseline: &BaselineDeclaration) -> EffectiveBaseline {
     }
 }
 
+fn compare_baselines(a: &EffectiveBaseline, b: &EffectiveBaseline) -> DomainResult<Ordering> {
+    let dates = a.date.as_ref().zip(b.date.as_ref()).map(|(a, b)| a.cmp(b));
+    let mileage = a.km.zip(b.km).map(|(a, b)| a.cmp(&b));
+    match (dates, mileage) {
+        (Some(Ordering::Less), Some(Ordering::Greater))
+        | (Some(Ordering::Greater), Some(Ordering::Less)) => Err(invalid(
+            "baseline",
+            "Baseline date and mileage contradict each other",
+        )),
+        (Some(Ordering::Equal), Some(order)) | (Some(order), Some(Ordering::Equal)) => Ok(order),
+        (Some(order), _) | (_, Some(order)) => Ok(order),
+        _ => Err(invalid("baseline", "Baseline ordering cannot be resolved")),
+    }
+}
+
 fn choose_baseline(
     input: &ProjectionInput,
     purpose: BaselinePurpose,
     resets: &[ActionType],
-) -> Option<EffectiveBaseline> {
-    let mut selected = input
+) -> DomainResult<Option<EffectiveBaseline>> {
+    let candidates: Vec<_> = input
         .baselines
         .iter()
         .filter(|b| {
@@ -83,24 +99,48 @@ fn choose_baseline(
                 || (purpose == BaselinePurpose::Service
                     && b.purpose == BaselinePurpose::Installation)
         })
-        .max_by_key(|b| b.date.as_ref())
-        .map(declaration_baseline);
-    for action in input
-        .actions
-        .iter()
-        .filter(|a| resets.contains(&a.action.r#type))
-    {
-        let newer = selected.as_ref().map_or(true, |b| {
-            b.date.as_ref().map_or_else(
-                || b.km.is_some_and(|km| action.km >= km),
-                |d| action.service_date >= *d,
-            )
-        });
-        if newer {
-            selected = Some(action_baseline(action));
+        .map(declaration_baseline)
+        .chain(
+            input
+                .actions
+                .iter()
+                .filter(|a| resets.contains(&a.action.r#type))
+                .map(action_baseline),
+        )
+        .collect();
+    let mut selected: Option<EffectiveBaseline> = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        for other in &candidates[..index] {
+            compare_baselines(candidate, other)?;
+        }
+        if let Some(current) = &selected {
+            if compare_baselines(candidate, current)? == Ordering::Greater {
+                selected = Some(candidate.clone());
+            }
+        } else {
+            selected = Some(candidate.clone());
         }
     }
-    selected
+    Ok(selected)
+}
+
+fn supported_evidence(input: &ProjectionInput, rule: &ReferenceRule) -> bool {
+    let class_matches = matches!(
+        (rule.strategy, rule.evidence_class),
+        (Strategy::OfficialInterval, EvidenceClass::Official)
+            | (
+                Strategy::TheoreticalLifespan,
+                EvidenceClass::TechnicalEstimate
+            )
+            | (Strategy::Inspection, EvidenceClass::Official)
+    );
+    class_matches
+        && rule.review_status == ReviewStatus::Verified
+        && input.source.as_ref().is_some_and(|source| {
+            rule.source_id.as_ref() == Some(&source.source_id)
+                && source.evidence_class == rule.evidence_class
+                && source.review_status == ReviewStatus::Verified
+        })
 }
 
 fn validate(input: &ProjectionInput) -> DomainResult<()> {
@@ -175,6 +215,30 @@ fn validate(input: &ProjectionInput) -> DomainResult<()> {
             ));
         }
     }
+    for baseline in &input.baselines {
+        if let (Some(day), Some(km)) = (&baseline.date, baseline.km) {
+            if let Some(reading) = &input.latest_reading {
+                if (day <= &reading.reading_date && km > reading.km)
+                    || (day > &reading.reading_date && km < reading.km)
+                {
+                    return Err(invalid(
+                        "baseline",
+                        "Baseline mileage contradicts the reading",
+                    ));
+                }
+            }
+            for action in &input.actions {
+                if (day <= &action.service_date && km > action.km)
+                    || (day > &action.service_date && km < action.km)
+                {
+                    return Err(invalid(
+                        "baseline",
+                        "Baseline mileage contradicts an action",
+                    ));
+                }
+            }
+        }
+    }
     let mut previous: Option<&ProjectionService> = None;
     for action in &input.actions {
         if action.action.vehicle_component_id != input.component.vehicle_component_id
@@ -224,7 +288,7 @@ fn classify(
     }
     match progress {
         Some(p) if p > 1.0 => ScheduleState::Overdue,
-        Some(p) if p == 1.0 => ScheduleState::Due,
+        Some(1.0) => ScheduleState::Due,
         _ if partial => ScheduleState::Unknown,
         Some(p) if p >= 0.8 => ScheduleState::DueSoon,
         Some(_) => ScheduleState::NotDue,
@@ -242,22 +306,36 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
         } else {
             Strategy::Unknown
         });
-    let installation = choose_baseline(
-        input,
-        BaselinePurpose::Installation,
-        &[ActionType::Replacement],
-    );
+    let installation_resets: Vec<_> = rule
+        .into_iter()
+        .flat_map(|r| r.reset_actions.iter().copied())
+        .filter(|action| *action == ActionType::Replacement)
+        .collect();
+    let installation = choose_baseline(input, BaselinePurpose::Installation, &installation_resets)?;
     let schedule = match strategy {
         Strategy::TheoreticalLifespan => installation.clone(),
         Strategy::OfficialInterval | Strategy::Inspection => choose_baseline(
             input,
             BaselinePurpose::Service,
             rule.map(|r| r.reset_actions.as_slice()).unwrap_or(&[]),
-        ),
+        )?,
         Strategy::Unknown => {
-            choose_baseline(input, BaselinePurpose::Service, &[]).or_else(|| installation.clone())
+            choose_baseline(input, BaselinePurpose::Service, &[])?.or_else(|| installation.clone())
         }
     };
+    let supported = rule.is_some_and(|r| supported_evidence(input, r));
+    if matches!(
+        strategy,
+        Strategy::OfficialInterval | Strategy::TheoreticalLifespan
+    ) && !(strategy == Strategy::TheoreticalLifespan && input.user_reference.is_some())
+        && rule.is_some_and(|r| r.interval_km.is_some() || r.interval_months.is_some())
+        && !supported
+    {
+        return Err(invalid(
+            "rule",
+            "Numerical rule requires verified matching evidence",
+        ));
+    }
     let interval_km = match strategy {
         Strategy::TheoreticalLifespan => input
             .user_reference
@@ -265,16 +343,12 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
             .map(|r| r.lifespan_km)
             .or_else(|| rule.and_then(|r| r.interval_km)),
         Strategy::OfficialInterval => rule.and_then(|r| r.interval_km),
-        Strategy::Inspection => rule
-            .filter(|r| r.review_status == ReviewStatus::Verified)
-            .and_then(|r| r.interval_km),
+        Strategy::Inspection => rule.filter(|_| supported).and_then(|r| r.interval_km),
         Strategy::Unknown => None,
     };
     let interval_months = match strategy {
         Strategy::OfficialInterval => rule.and_then(|r| r.interval_months),
-        Strategy::Inspection => rule
-            .filter(|r| r.review_status == ReviewStatus::Verified)
-            .and_then(|r| r.interval_months),
+        Strategy::Inspection => rule.filter(|_| supported).and_then(|r| r.interval_months),
         _ => None,
     };
     let mut distance_progress = None;

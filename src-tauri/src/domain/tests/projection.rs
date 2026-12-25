@@ -4,7 +4,7 @@ use serde_json::json;
 fn input() -> ProjectionInput {
     let component = serde_json::from_value(json!({"vehicleComponentId":"c","vehicleId":"v","componentDefinitionId":"d","templateVersion":1})).unwrap();
     let definition = serde_json::from_value(json!({"componentDefinitionId":"d","templateId":"t","templateVersion":1,"parentId":null,"system":"engine","displayName":"Component","position":null,"meshIds":[],"applicability":"all"})).unwrap();
-    let rule = serde_json::from_value(json!({"ruleId":"r","version":1,"componentDefinitionId":"d","strategy":"OFFICIAL_INTERVAL","intervalKm":10000,"intervalMonths":12,"resetActions":["FLUID_CHANGE"],"usageProfile":"NORMAL","sourceId":null,"evidenceClass":"OFFICIAL","reviewStatus":"VERIFIED","conditions":null})).unwrap();
+    let rule = serde_json::from_value(json!({"ruleId":"r","version":1,"componentDefinitionId":"d","strategy":"OFFICIAL_INTERVAL","intervalKm":10000,"intervalMonths":12,"resetActions":["FLUID_CHANGE"],"usageProfile":"NORMAL","sourceId":"s","evidenceClass":"OFFICIAL","reviewStatus":"VERIFIED","conditions":null})).unwrap();
     let baseline = serde_json::from_value(json!({"baselineId":"b","vehicleComponentId":"c","purpose":"SERVICE","date":"2024-01-31","km":10000,"precision":"EXACT","origin":"USER_DECLARATION","createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap();
     let reading = serde_json::from_value(json!({"readingId":"o","vehicleId":"v","readingDate":"2024-03-31","km":12000,"createdAt":"2024-03-31T00:00:00Z","revision":1})).unwrap();
     ProjectionInput {
@@ -13,7 +13,7 @@ fn input() -> ProjectionInput {
         definition,
         usage_profile: UsageProfile::Normal,
         rule: Some(rule),
-        source: None,
+        source: Some(serde_json::from_value(json!({"sourceId":"s","title":"Synthetic manual","urlOrDocumentId":"synthetic","sectionOrPage":null,"variant":null,"conditions":null,"retrievedOn":"2024-01-01","evidenceClass":"OFFICIAL","reviewStatus":"VERIFIED","notes":null})).unwrap()),
         latest_reading: Some(reading),
         actions: vec![],
         baselines: vec![baseline],
@@ -113,6 +113,7 @@ fn resets_and_inspection_preserve_installation() {
 fn theoretical_unknown_and_invalid_inputs() {
     let mut i = input();
     i.rule = None;
+    i.source = None;
     i.baselines[0].purpose = BaselinePurpose::Installation;
     i.baselines[0].precision = BaselinePrecision::Approximate;
     i.user_reference = Some(serde_json::from_value(json!({"referenceId":"u","vehicleComponentId":"c","lifespanKm":2000,"createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap());
@@ -201,4 +202,164 @@ fn sourced_inspection_schedule_has_next_date_without_wear_percentage() {
             .as_deref(),
         Some("observed")
     );
+}
+
+#[test]
+fn numerical_evidence_requires_reviewed_matching_sources() {
+    for strategy in [
+        Strategy::OfficialInterval,
+        Strategy::TheoreticalLifespan,
+        Strategy::Inspection,
+    ] {
+        for missing in 0..4 {
+            let mut i = input();
+            let rule = i.rule.as_mut().unwrap();
+            rule.strategy = strategy;
+            if strategy == Strategy::TheoreticalLifespan {
+                rule.interval_months = None;
+                rule.evidence_class = EvidenceClass::TechnicalEstimate;
+                i.source.as_mut().unwrap().evidence_class = EvidenceClass::TechnicalEstimate;
+            }
+            match missing {
+                0 => i.source = None,
+                1 => i.source.as_mut().unwrap().review_status = ReviewStatus::Rejected,
+                2 => i.rule.as_mut().unwrap().review_status = ReviewStatus::Rejected,
+                _ => {
+                    i.rule.as_mut().unwrap().evidence_class = EvidenceClass::Unknown;
+                    i.source.as_mut().unwrap().evidence_class = EvidenceClass::Unknown;
+                }
+            }
+            if strategy == Strategy::Inspection {
+                let result = project_maintenance(&i).unwrap();
+                assert_eq!(
+                    result.projection.schedule_state,
+                    ScheduleState::InspectionRequired
+                );
+                assert_eq!(result.projection.due_date, None);
+                assert_eq!(result.projection.distance_remaining_km, None);
+            } else {
+                assert!(project_maintenance(&i).is_err());
+            }
+        }
+    }
+    let mut i = input();
+    i.rule.as_mut().unwrap().strategy = Strategy::TheoreticalLifespan;
+    i.rule.as_mut().unwrap().interval_months = None;
+    i.rule.as_mut().unwrap().review_status = ReviewStatus::Rejected;
+    i.source = None;
+    i.baselines[0].purpose = BaselinePurpose::Installation;
+    i.user_reference = Some(serde_json::from_value(json!({"referenceId":"u","vehicleComponentId":"c","lifespanKm":2000,"createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap());
+    assert_eq!(
+        project_maintenance(&i).unwrap().projection.schedule_state,
+        ScheduleState::Due
+    );
+}
+
+#[test]
+fn replacement_resets_installation_only_when_rule_allows_it() {
+    let mut i = input();
+    i.baselines[0].purpose = BaselinePurpose::Installation;
+    i.actions.push(action("REPLACEMENT", "2024-02-15", 11000));
+    i.rule.as_mut().unwrap().strategy = Strategy::TheoreticalLifespan;
+    i.rule.as_mut().unwrap().interval_months = None;
+    i.user_reference = Some(serde_json::from_value(json!({"referenceId":"u","vehicleComponentId":"c","lifespanKm":2000,"createdAt":"2024-01-31T00:00:00Z","revision":1})).unwrap());
+    assert_eq!(
+        project_maintenance(&i)
+            .unwrap()
+            .installation_baseline
+            .unwrap()
+            .km
+            .unwrap()
+            .get(),
+        10000
+    );
+    i.rule
+        .as_mut()
+        .unwrap()
+        .reset_actions
+        .push(ActionType::Replacement);
+    assert_eq!(
+        project_maintenance(&i)
+            .unwrap()
+            .installation_baseline
+            .unwrap()
+            .km
+            .unwrap()
+            .get(),
+        11000
+    );
+}
+
+#[test]
+fn baselines_use_available_ordering_and_reject_conflicts() {
+    let mut i = input();
+    let mut newer = i.baselines[0].clone();
+    newer.date = None;
+    newer.km = Some(Kilometres::new(11000).unwrap());
+    i.baselines.push(newer);
+    assert_eq!(
+        project_maintenance(&i)
+            .unwrap()
+            .schedule_baseline
+            .unwrap()
+            .km
+            .unwrap()
+            .get(),
+        11000
+    );
+    i.baselines.reverse();
+    assert_eq!(
+        project_maintenance(&i)
+            .unwrap()
+            .schedule_baseline
+            .unwrap()
+            .km
+            .unwrap()
+            .get(),
+        11000
+    );
+    i.baselines[1].date = None;
+    assert_eq!(
+        project_maintenance(&i)
+            .unwrap()
+            .schedule_baseline
+            .unwrap()
+            .km
+            .unwrap()
+            .get(),
+        11000
+    );
+    i.baselines[1].date = Some(CivilDate::parse("2024-02-01").unwrap());
+    i.baselines[1].km = Some(Kilometres::new(11500).unwrap());
+    i.baselines[0].date = Some(CivilDate::parse("2024-03-01").unwrap());
+    assert!(project_maintenance(&i).is_err());
+    i.baselines[0].date = None;
+    i.baselines[0].km = None;
+    i.baselines[0].date = Some(CivilDate::parse("2024-03-01").unwrap());
+    i.baselines[1].date = None;
+    assert!(project_maintenance(&i).is_err());
+}
+
+#[test]
+fn declaration_mileage_is_validated_without_distance_schedule() {
+    for mode in 0..3 {
+        let mut i = input();
+        i.baselines[0].purpose = BaselinePurpose::Installation;
+        i.baselines[0].km = Some(Kilometres::new(15000).unwrap());
+        match mode {
+            0 => {
+                i.rule = None;
+                i.source = None;
+            }
+            1 => i.rule.as_mut().unwrap().interval_km = None,
+            _ => {
+                i.rule.as_mut().unwrap().strategy = Strategy::Inspection;
+                i.rule.as_mut().unwrap().review_status = ReviewStatus::Draft;
+            }
+        }
+        assert!(project_maintenance(&i).is_err());
+        i.latest_reading = None;
+        i.actions.push(action("INSPECTION", "2024-03-01", 12000));
+        assert!(project_maintenance(&i).is_err());
+    }
 }
