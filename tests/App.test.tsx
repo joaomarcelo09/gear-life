@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import App from '../src/App';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 beforeEach(() => { invoke.mockReset(); });
+afterEach(cleanup);
 
 test('renders an empty catalog after initialization', async () => {
   invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
@@ -40,9 +41,10 @@ test('creates a fictional vehicle and records a reading', async () => {
   fireEvent.change(screen.getByLabelText('Data da leitura'), { target: { value: '2024-01-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Adicionar veículo' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Registrar leitura' }));
-  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '120' } });
-  fireEvent.change(screen.getAllByLabelText('Data da leitura')[0], { target: { value: '2024-02-01' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Salvar leitura' }));
+  const readingForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
+  fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '120' } });
+  fireEvent.change(readingForm.getByLabelText('Data da leitura'), { target: { value: '2024-02-01' } });
+  fireEvent.click(readingForm.getByRole('button', { name: 'Salvar leitura' }));
   expect(await screen.findByText(/120 km/)).toBeTruthy();
 });
 
@@ -53,17 +55,19 @@ test('clears reading drafts when switching vehicles or cancelling', async () => 
   render(<App />);
   const buttons = await screen.findAllByRole('button', { name: 'Registrar leitura' });
   fireEvent.click(buttons[0]);
-  fireEvent.change(screen.getByLabelText('Data da leitura'), { target: { value: '2024-02-01' } });
-  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '120' } });
+  const readingForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
+  fireEvent.change(readingForm.getByLabelText('Data da leitura'), { target: { value: '2024-02-01' } });
+  fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '120' } });
   fireEvent.click(buttons[1]);
   expect(screen.getByText(/Segundo · Fictício Demonstração/)).toBeTruthy();
-  expect((screen.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
-  expect((screen.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
-  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '130' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect((readingForm.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+  expect((readingForm.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
+  fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '130' } });
+  fireEvent.click(readingForm.getByRole('button', { name: 'Cancelar' }));
   fireEvent.click(buttons[1]);
-  expect((screen.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
-  expect((screen.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+  const reopenedForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
+  expect((reopenedForm.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
+  expect((reopenedForm.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
 });
 
 test('distinguishes production templates and shows the full selected identity', async () => {
