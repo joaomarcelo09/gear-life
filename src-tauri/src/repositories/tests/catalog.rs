@@ -121,6 +121,80 @@ fn listing_uses_only_eligible_templates_in_latest_snapshot() {
 }
 
 #[test]
+fn template_ownership_is_exclusive_across_catalogs_and_versions() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    let mut repository = Repository::open(&path).unwrap();
+    let first = reviewed();
+    repository.import_catalog(&first.to_string()).unwrap();
+    repository.import_catalog(&first.to_string()).unwrap();
+
+    let mut conflict = first.clone();
+    conflict["catalogId"] = json!("other-release");
+    conflict["components"][0]["definition"]["displayName"] = json!("Different inventory");
+    assert!(repository.import_catalog(&conflict.to_string()).is_err());
+    conflict["version"] = json!(2);
+    conflict["templates"][0]["template"]["version"] = json!(2);
+    conflict["components"][0]["definition"]["templateVersion"] = json!(2);
+    assert!(repository.import_catalog(&conflict.to_string()).is_err());
+
+    let count: u32 = repository
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM catalog_snapshots WHERE catalog_id = 'other-release'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(repository.list_vehicle_templates().unwrap().len(), 1);
+
+    conflict["templates"][0]["template"]["templateId"] = json!("other-template");
+    conflict["components"][0]["definition"]["templateId"] = json!("other-template");
+    repository.import_catalog(&conflict.to_string()).unwrap();
+    repository.import_catalog(&conflict.to_string()).unwrap();
+    assert_eq!(repository.list_vehicle_templates().unwrap().len(), 2);
+
+    drop(repository);
+    let mut repository = Repository::open(&path).unwrap();
+    assert_eq!(repository.list_vehicle_templates().unwrap().len(), 2);
+    repository.import_catalog(&first.to_string()).unwrap();
+    repository.import_catalog(&conflict.to_string()).unwrap();
+    let stored: String = repository.connection().query_row(
+        "SELECT snapshot FROM catalog_snapshots WHERE catalog_id = 'test-production' AND version = 1",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&stored).unwrap(), first);
+}
+
+#[test]
+fn legacy_conflicting_ownership_does_not_list_ambiguous_templates() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    let first = reviewed();
+    repository.import_catalog(&first.to_string()).unwrap();
+    let mut other = first.clone();
+    other["catalogId"] = json!("other-release");
+    repository
+        .connection()
+        .execute(
+            "INSERT INTO catalog_snapshots (catalog_id, version, snapshot) VALUES (?1, 1, ?2)",
+            rusqlite::params!["other-release", other.to_string()],
+        )
+        .unwrap();
+    let id = repository.connection().last_insert_rowid();
+    repository
+        .connection()
+        .execute(
+            "INSERT INTO catalog_templates VALUES (?1, 'template', '{}')",
+            [id],
+        )
+        .unwrap();
+    assert!(repository.list_vehicle_templates().is_err());
+    assert!(repository.import_catalog(&first.to_string()).is_err());
+}
+
+#[test]
 fn upgrades_populated_version_two_and_reopens() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("old.sqlite");

@@ -104,6 +104,16 @@ impl Repository {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for item in &catalog.templates {
+            let owned: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM catalog_templates t JOIN catalog_snapshots s ON s.id = t.snapshot_id WHERE t.external_id = ?1 AND s.catalog_id != ?2)",
+                params![item.template.template_id.0, catalog.catalog_id],
+                |row| row.get(0),
+            )?;
+            if owned {
+                return Err(StorageError::Catalog("template ownership conflict".into()));
+            }
+        }
         let mut statement = transaction.prepare(
             "SELECT snapshot FROM catalog_snapshots WHERE catalog_id = ?1 ORDER BY version",
         )?;
@@ -206,6 +216,14 @@ impl Repository {
     }
 
     pub fn list_vehicle_templates(&self) -> Result<Vec<VehicleTemplate>, StorageError> {
+        let conflict: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM catalog_templates t JOIN catalog_snapshots s ON s.id = t.snapshot_id GROUP BY t.external_id HAVING count(DISTINCT s.catalog_id) > 1)",
+            [],
+            |row| row.get(0),
+        )?;
+        if conflict {
+            return Err(StorageError::Catalog("template ownership conflict".into()));
+        }
         let mut statement = self.connection.prepare("SELECT snapshot FROM catalog_snapshots s WHERE version = (SELECT max(version) FROM catalog_snapshots WHERE catalog_id = s.catalog_id) ORDER BY catalog_id")?;
         let snapshots = statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut templates = Vec::new();
