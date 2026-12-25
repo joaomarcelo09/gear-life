@@ -1,5 +1,5 @@
 use crate::{
-    ComponentDefinition, EvidenceClass, ReferenceRule, ReviewStatus, Source, Strategy,
+    ActionType, ComponentDefinition, EvidenceClass, ReferenceRule, ReviewStatus, Source, Strategy,
     UsageProfile, VehicleTemplate, Version,
 };
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 pub struct Catalog {
     pub schema_version: Version,
     pub catalog_id: String,
+    pub provenance: Provenance,
     pub version: Version,
     pub templates: Vec<CatalogTemplate>,
     pub components: Vec<CatalogComponent>,
@@ -31,10 +32,43 @@ pub struct CatalogComponent {
     pub source_ids: Vec<crate::SourceId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Provenance {
+    Synthetic,
+    Production,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EvidencePurpose {
+    Applicability,
+    OfficialSchedule,
+    TechnicalLifespan,
+    OfficialInspection,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VehicleIdentity {
+    pub make: String,
+    pub model: String,
+    pub model_year: u16,
+    pub engine: String,
+    pub body: String,
+    pub market: String,
+    pub variant: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CatalogSource {
     pub source: Source,
+    pub provenance: Provenance,
+    pub purpose: EvidencePurpose,
+    pub vehicle: VehicleIdentity,
+    pub component_id: Option<crate::ComponentDefinitionId>,
+    pub usage_profile: Option<UsageProfile>,
     pub publisher: Option<String>,
     pub applicability: String,
     pub interpretation: String,
@@ -173,11 +207,21 @@ impl Catalog {
                     return fail("conflicting evidence class");
                 }
             }
+            if rule.strategy == Strategy::Inspection
+                && rule
+                    .reset_actions
+                    .iter()
+                    .any(|action| *action != ActionType::Inspection)
+            {
+                return fail("inspection rule has non-inspection reset action");
+            }
             let numerical = rule.interval_km.is_some() || rule.interval_months.is_some();
             if numerical
                 && !matches!(
                     rule.strategy,
-                    Strategy::OfficialInterval | Strategy::TheoreticalLifespan
+                    Strategy::OfficialInterval
+                        | Strategy::TheoreticalLifespan
+                        | Strategy::Inspection
                 )
             {
                 return fail("interval conflicts with strategy");
@@ -189,12 +233,34 @@ impl Catalog {
     pub fn validate_successor(&self, previous: &Self) -> Result<(), String> {
         self.validate()?;
         previous.validate()?;
-        if self.catalog_id != previous.catalog_id {
+        if self.catalog_id != previous.catalog_id || self.provenance != previous.provenance {
             return fail("catalog identity differs");
         }
         if self.version < previous.version || (self.version == previous.version && self != previous)
         {
             return fail("immutable catalog version conflict");
+        }
+        if previous.templates.iter().any(|old| {
+            !self
+                .templates
+                .iter()
+                .any(|item| item.template.template_id == old.template.template_id)
+        }) || previous.components.iter().any(|old| {
+            !self.components.iter().any(|item| {
+                item.definition.component_definition_id == old.definition.component_definition_id
+            })
+        }) || previous
+            .rules
+            .iter()
+            .any(|old| !self.rules.iter().any(|item| item.rule_id == old.rule_id))
+            || previous.sources.iter().any(|old| {
+                !self
+                    .sources
+                    .iter()
+                    .any(|item| item.source.source_id == old.source.source_id)
+            })
+        {
+            return fail("catalog records cannot be removed");
         }
         for item in &self.templates {
             if let Some(old) = previous
@@ -248,13 +314,21 @@ impl Catalog {
 
     pub fn production_eligible(&self, template_id: &crate::TemplateId) -> Result<(), String> {
         self.validate()?;
+        if self.provenance != Provenance::Production {
+            return fail("synthetic catalog cannot be activated");
+        }
         let template = self
             .templates
             .iter()
             .find(|t| &t.template.template_id == template_id)
             .ok_or("unknown template")?;
         if template.template.review_status != ReviewStatus::Verified
-            || !reviewed_sources(&template.source_ids, &self.sources)
+            || !reviewed_sources(
+                &template.source_ids,
+                &self.sources,
+                &template.template,
+                None,
+            )
         {
             return fail("template lacks reviewed applicability evidence");
         }
@@ -263,7 +337,12 @@ impl Catalog {
             .iter()
             .filter(|c| &c.definition.template_id == template_id)
         {
-            if !reviewed_sources(&component.source_ids, &self.sources) {
+            if !reviewed_sources(
+                &component.source_ids,
+                &self.sources,
+                &template.template,
+                Some(&component.definition.component_definition_id),
+            ) {
                 return fail("component lacks reviewed applicability evidence");
             }
             for rule in self.rules.iter().filter(|r| {
@@ -284,18 +363,50 @@ impl Catalog {
                                     Strategy::TheoreticalLifespan,
                                     EvidenceClass::TechnicalEstimate
                                 )
+                                | (Strategy::Inspection, EvidenceClass::Official)
                         )
                         || !source_complete(source)
+                        || !source_matches_vehicle(source, &template.template)
+                        || source.component_id.as_ref()
+                            != Some(&component.definition.component_definition_id)
+                        || source.usage_profile != Some(rule.usage_profile)
+                        || source.purpose
+                            != match rule.strategy {
+                                Strategy::OfficialInterval => EvidencePurpose::OfficialSchedule,
+                                Strategy::TheoreticalLifespan => EvidencePurpose::TechnicalLifespan,
+                                Strategy::Inspection => EvidencePurpose::OfficialInspection,
+                                Strategy::Unknown => return fail("unknown numerical strategy"),
+                            }
                     {
                         return fail("numerical rule lacks reviewed evidence");
+                    }
+                    if rule.usage_profile == UsageProfile::Severe
+                        && self
+                            .rules
+                            .iter()
+                            .filter(|other| {
+                                other.component_definition_id == rule.component_definition_id
+                                    && other.usage_profile == UsageProfile::Normal
+                            })
+                            .filter_map(|other| other.source_id.as_ref())
+                            .filter_map(|id| {
+                                self.sources.iter().find(|s| &s.source.source_id == id)
+                            })
+                            .any(|normal| {
+                                normal.source.url_or_document_id == source.source.url_or_document_id
+                                    && normal.source.section_or_page
+                                        == source.source.section_or_page
+                            })
+                    {
+                        return fail("severe rule lacks independent evidence");
                     }
                     if rule.usage_profile == UsageProfile::Severe
                         && (source
                             .source
                             .conditions
                             .as_deref()
-                            .map_or(true, |s| !nonempty(s))
-                            || rule.conditions.as_deref().map_or(true, |s| !nonempty(s)))
+                            .is_none_or(|s| !nonempty(s))
+                            || rule.conditions.as_deref().is_none_or(|s| !nonempty(s)))
                     {
                         return fail("severe rule lacks conditions");
                     }
@@ -320,24 +431,46 @@ fn check_sources(
 }
 
 fn source_complete(source: &CatalogSource) -> bool {
-    source
-        .source
-        .section_or_page
-        .as_deref()
-        .map_or(false, nonempty)
-        && source.source.variant.as_deref().map_or(false, nonempty)
+    source.provenance == Provenance::Production
+        && source
+            .source
+            .section_or_page
+            .as_deref()
+            .is_some_and(nonempty)
+        && source.source.variant.as_deref().is_some_and(nonempty)
         && matches!(
             source.source.evidence_class,
             EvidenceClass::Official | EvidenceClass::TechnicalEstimate
         )
 }
 
-fn reviewed_sources(ids: &[crate::SourceId], sources: &[CatalogSource]) -> bool {
+fn source_matches_vehicle(source: &CatalogSource, template: &VehicleTemplate) -> bool {
+    let vehicle = &source.vehicle;
+    vehicle.make == template.make
+        && vehicle.model == template.model
+        && vehicle.model_year == template.model_year
+        && vehicle.engine == template.engine
+        && vehicle.body == template.body
+        && vehicle.market == template.market
+        && vehicle.variant == template.variant
+        && source.source.variant.as_deref() == Some(template.variant.as_str())
+}
+
+fn reviewed_sources(
+    ids: &[crate::SourceId],
+    sources: &[CatalogSource],
+    template: &VehicleTemplate,
+    component_id: Option<&crate::ComponentDefinitionId>,
+) -> bool {
     !ids.is_empty()
         && ids.iter().all(|id| {
             sources.iter().any(|s| {
                 s.source.source_id == *id
                     && s.source.review_status == ReviewStatus::Verified
+                    && s.purpose == EvidencePurpose::Applicability
+                    && s.component_id.as_ref() == component_id
+                    && s.usage_profile.is_none()
+                    && source_matches_vehicle(s, template)
                     && source_complete(s)
             })
         })

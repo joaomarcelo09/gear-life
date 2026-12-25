@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "catalogId": "synthetic",
+  "provenance": "SYNTHETIC",
   "version": 1,
   "templates": [{"template":{"templateId":"template","version":1,"make":"Example","model":"Example","modelYear":2000,"engine":"Example","body":"Example","market":"Example","variant":"Example","assetId":null,"reviewStatus":"DRAFT"},"sourceIds":[]}],
   "components": [{"definition":{"componentDefinitionId":"component","templateId":"template","templateVersion":1,"parentId":null,"system":"Example","displayName":"Example","position":null,"meshIds":[],"applicability":"Example"},"sourceIds":[]}],

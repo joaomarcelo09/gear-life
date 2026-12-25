@@ -74,36 +74,152 @@ fn versions_are_immutable() {
     assert!(parse(&value).unwrap().validate_successor(&original).is_ok());
 }
 
+fn source(id: &str, purpose: &str, component: Value, profile: Value) -> Value {
+    json!({ "source": {"sourceId":id, "title":"Test", "urlOrDocumentId":id, "sectionOrPage":"Example", "variant":"Example", "conditions":"Example", "retrievedOn":"2024-01-01", "evidenceClass":"OFFICIAL", "reviewStatus":"VERIFIED", "notes":null}, "provenance":"PRODUCTION", "purpose":purpose, "vehicle":{"make":"Example", "model":"Example", "modelYear":2000, "engine":"Example", "body":"Example", "market":"Example", "variant":"Example"}, "componentId":component, "usageProfile":profile, "publisher":null, "applicability":"Example", "interpretation":"Example", "limitations":"Test only" })
+}
+
 fn reviewed_fixture() -> Value {
     let mut v = fixture();
-    v["sources"] = json!([{ "source": {"sourceId":"s", "title":"Synthetic", "urlOrDocumentId":"synthetic", "sectionOrPage":"Example", "variant":"Example", "conditions":"Example", "retrievedOn":"2024-01-01", "evidenceClass":"OFFICIAL", "reviewStatus":"VERIFIED", "notes":null}, "publisher":null, "applicability":"Example", "interpretation":"Example", "limitations":"Synthetic only" }]);
+    v["provenance"] = json!("PRODUCTION");
+    v["sources"] = json!([
+        source("vehicle", "APPLICABILITY", Value::Null, Value::Null),
+        source(
+            "component",
+            "APPLICABILITY",
+            json!("component"),
+            Value::Null
+        )
+    ]);
     v["templates"][0]["template"]["reviewStatus"] = json!("VERIFIED");
-    v["templates"][0]["sourceIds"] = json!(["s"]);
-    v["components"][0]["sourceIds"] = json!(["s"]);
+    v["templates"][0]["sourceIds"] = json!(["vehicle"]);
+    v["components"][0]["sourceIds"] = json!(["component"]);
     v
 }
 
-#[test]
-fn activation_requires_evidence_for_each_numerical_rule() {
-    let mut v = reviewed_fixture();
-    assert!(parse(&v)
+fn eligible(v: &Value) -> bool {
+    parse(v)
         .unwrap()
         .production_eligible(&TemplateId("template".into()))
-        .is_ok());
+        .is_ok()
+}
+
+#[test]
+fn activation_binds_applicability_and_provenance() {
+    let v = reviewed_fixture();
+    assert!(eligible(&v));
+    let mut bad = v.clone();
+    bad["provenance"] = json!("SYNTHETIC");
+    assert!(!eligible(&bad));
+    for index in 0..2 {
+        let mut bad = v.clone();
+        bad["sources"][index]["provenance"] = json!("SYNTHETIC");
+        assert!(!eligible(&bad));
+        let mut bad = v.clone();
+        bad["sources"][index]["vehicle"]["modelYear"] = json!(2001);
+        assert!(!eligible(&bad));
+    }
+    let mut bad = v.clone();
+    bad["sources"][1]["componentId"] = json!("other");
+    assert!(!eligible(&bad));
+    bad["sources"][1]["componentId"] = Value::Null;
+    assert!(!eligible(&bad));
+}
+
+#[test]
+fn activation_requires_purpose_profile_and_independent_evidence() {
+    let mut v = reviewed_fixture();
     v["rules"][0]["strategy"] = json!("OFFICIAL_INTERVAL");
     v["rules"][0]["intervalKm"] = json!(100);
-    assert!(parse(&v)
-        .unwrap()
-        .production_eligible(&TemplateId("template".into()))
-        .is_err());
-    v["rules"][0]["sourceId"] = json!("s");
+    v["rules"][0]["sourceId"] = json!("component");
     v["rules"][0]["evidenceClass"] = json!("OFFICIAL");
     v["rules"][0]["reviewStatus"] = json!("VERIFIED");
-    assert!(parse(&v)
-        .unwrap()
-        .production_eligible(&TemplateId("template".into()))
-        .is_ok());
-    v["rules"][1]["sourceId"] = json!("s");
-    v["rules"][1]["evidenceClass"] = json!("OFFICIAL");
-    assert!(parse(&v).is_err());
+    assert!(!eligible(&v));
+    v["sources"].as_array_mut().unwrap().push(source(
+        "schedule",
+        "OFFICIAL_SCHEDULE",
+        json!("component"),
+        json!("NORMAL"),
+    ));
+    v["rules"][0]["sourceId"] = json!("schedule");
+    assert!(eligible(&v));
+    for (field, value) in [
+        ("componentId", json!("other")),
+        ("usageProfile", json!("SEVERE")),
+        ("provenance", json!("SYNTHETIC")),
+    ] {
+        let mut bad = v.clone();
+        bad["sources"][2][field] = value;
+        assert!(!eligible(&bad));
+    }
+    v["rules"][1] = v["rules"][0].clone();
+    v["rules"][1]["ruleId"] = json!("severe");
+    v["rules"][1]["usageProfile"] = json!("SEVERE");
+    v["rules"][1]["conditions"] = json!("Severe conditions");
+    let mut severe = source(
+        "severe-schedule",
+        "OFFICIAL_SCHEDULE",
+        json!("component"),
+        json!("SEVERE"),
+    );
+    severe["source"]["urlOrDocumentId"] = json!("schedule");
+    v["sources"].as_array_mut().unwrap().push(severe);
+    v["rules"][1]["sourceId"] = json!("severe-schedule");
+    assert!(!eligible(&v));
+    v["sources"][3]["source"]["sectionOrPage"] = json!("Severe schedule");
+    assert!(eligible(&v));
+}
+
+#[test]
+fn official_inspection_intervals_are_separately_sourced() {
+    let mut v = reviewed_fixture();
+    v["rules"][0]["strategy"] = json!("INSPECTION");
+    v["rules"][0]["intervalMonths"] = json!(12);
+    v["rules"][0]["sourceId"] = json!("inspection");
+    v["rules"][0]["evidenceClass"] = json!("OFFICIAL");
+    v["rules"][0]["reviewStatus"] = json!("VERIFIED");
+    v["sources"].as_array_mut().unwrap().push(source(
+        "inspection",
+        "OFFICIAL_INSPECTION",
+        json!("component"),
+        json!("NORMAL"),
+    ));
+    assert!(eligible(&v));
+    let mut bad = v.clone();
+    bad["rules"][0]["resetActions"] = json!(["REPLACEMENT"]);
+    assert!(parse(&bad).is_err());
+    v["sources"][2]["purpose"] = json!("OFFICIAL_SCHEDULE");
+    assert!(!eligible(&v));
+    v["rules"][0]["intervalMonths"] = Value::Null;
+    v["rules"][0]["sourceId"] = Value::Null;
+    assert!(eligible(&v));
+}
+
+#[test]
+fn successor_cannot_remove_identities() {
+    let mut v = reviewed_fixture();
+    let original = parse(&v).unwrap();
+    v["version"] = json!(2);
+    for field in ["rules", "sources", "components", "templates"] {
+        let mut removed = v.clone();
+        match field {
+            "sources" => {
+                removed["templates"][0]["sourceIds"] = json!([]);
+                removed["components"][0]["sourceIds"] = json!([]);
+            }
+            "components" => removed["rules"] = json!([]),
+            "templates" => {
+                removed["components"] = json!([]);
+                removed["rules"] = json!([]);
+            }
+            _ => (),
+        }
+        removed[field] = json!([]);
+        assert!(
+            parse(&removed)
+                .unwrap()
+                .validate_successor(&original)
+                .is_err(),
+            "{field}"
+        );
+    }
 }
