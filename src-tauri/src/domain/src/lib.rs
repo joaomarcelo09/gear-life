@@ -1,3 +1,5 @@
+pub mod catalog;
+
 use chrono::{DateTime, NaiveDate};
 use serde::{Deserialize, Serialize};
 
