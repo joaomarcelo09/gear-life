@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { commands, type ActionType, type Contracts, type Precision } from './commands';
 import { labels } from './CorrectionDetails';
 
@@ -8,7 +8,7 @@ const types: ActionType[] = ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAI
 const precisions: Precision[] = ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
 const blankAction = (): Action => ({ vehicleComponentId: '', type: 'INSPECTION', findings: '', baselinePrecision: 'UNKNOWN' });
 
-export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved }: { vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void> }) {
+export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved, refreshVersion = 0 }: { vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void>; refreshVersion?: number }) {
   const [date, setDate] = useState('');
   const [km, setKm] = useState('');
   const [cost, setCost] = useState('');
@@ -17,11 +17,15 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
   const [actions, setActions] = useState<Action[]>([blankAction()]);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  useEffect(() => {
+    setSuccess(value => value === 'Manutenção salva, mas não foi possível atualizar os dados. Atualize os registros.' ? 'Manutenção salva.' : value);
+  }, [refreshVersion]);
   function update(index: number, value: Partial<Action>) {
     setActions(items => items.map((item, i) => i === index ? { ...item, ...value } : item));
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    setSuccess('');
     if (!date) { setError('Informe a data do serviço.'); return; }
     if (!/^\d+$/.test(km) || !Number.isSafeInteger(Number(km))) { setError('Informe uma quilometragem inteira válida.'); return; }
     const match = cost.trim().match(/^(\d+)(?:[,.](\d{1,2}))?$/);
@@ -31,7 +35,6 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
     if (!actions.length || actions.some(action => !action.vehicleComponentId)) { setError('Selecione o componente de cada ação.'); return; }
     setBusy(true);
     setError('');
-    setSuccess('');
     try {
       await commands.recordMaintenance({ vehicleId, serviceDate: date, kilometres: Number(km), costCents: cents, notes: notes.trim() || null, evidenceReference: evidence.trim() || null, actions: actions.map(action => ({ ...action, findings: action.findings.trim() || null })) });
     } catch (err) {
@@ -46,7 +49,7 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
     finally { setBusy(false); }
   }
   return <section><h3>Registrar manutenção</h3>
-    {components.length === 0 ? <p>Nenhum componente disponível para este veículo.</p> : <form onSubmit={submit}>
+    {components.length === 0 ? <p>Nenhum componente disponível para este veículo.</p> : <form onSubmit={submit} onChange={() => setSuccess(value => value === 'Manutenção salva.' ? '' : value)} onInvalid={() => setSuccess('')}>
       <fieldset disabled={busy}>
         <label>Data do serviço<input type="date" required value={date} onChange={e => setDate(e.target.value)} /></label>
         <label>Quilometragem do serviço<input type="number" required min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label>
@@ -84,5 +87,5 @@ export function HistoryFilters({ components, history, children }: { components: 
     <label>Filtrar componente<select value={component} onChange={e => setComponent(e.target.value)}><option value="">Todos</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select></label>
     <label>Filtrar tipo<select value={type} onChange={e => setType(e.target.value)}><option value="">Todos</option>{types.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
     <label>Desde<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Até<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
-  </div><p>{entries.length} manutenções · {costs.length} com custo informado · Total {formatCost(total)}</p>{entries.length === 0 && <p>Nenhuma manutenção encontrada.</p>}{children(entries)}</>;
+  </div><p>{entries.length} {entries.length === 1 ? 'manutenção' : 'manutenções'} · {costs.length} com custo informado · Total {formatCost(total)}</p>{entries.length === 0 && <p>Nenhuma manutenção encontrada.</p>}{children(entries)}</>;
 }

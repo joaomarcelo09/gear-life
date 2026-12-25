@@ -155,10 +155,41 @@ test('retry after a saved maintenance refreshes garage without another write', a
   fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
   await screen.findByText(/Manutenção salva, mas não foi possível atualizar/);
   expect((screen.getByLabelText('Quilometragem do serviço') as HTMLInputElement).value).toBe('');
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar registros' }));
+  await screen.findByText('Não foi possível atualizar os registros e a garagem.');
+  expect(screen.getByText(/Manutenção salva, mas não foi possível atualizar/)).toBeTruthy();
   failRefresh = false;
   fireEvent.click(screen.getByRole('button', { name: 'Atualizar registros' }));
   await screen.findByText(/120 km/);
+  expect(screen.queryByText(/Manutenção salva, mas não foi possível atualizar/)).toBeNull();
+  expect(screen.getByText('Manutenção salva.')).toBeTruthy();
   expect(invoke.mock.calls.filter(([name]) => name === 'record_maintenance')).toHaveLength(1);
+});
+
+test('refresh after a revision conflict closes the stale editor and preserves the maintenance draft', async () => {
+  let revision = 0;
+  desktop(() => Promise.resolve({ ...records('v1'), readings: [{ ...records('v1').readings[0], revision, km: revision ? 54322 : 54321 }] }));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Exemplo' } }] });
+    if (name === 'correct_record') { revision = 1; return Promise.reject({ code: 'REVISION_CONFLICT' }); }
+    return original(name, p);
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  fireEvent.change(await screen.findByLabelText('Observações'), { target: { value: 'rascunho' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Corrigir$/ }));
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  await screen.findByText(/O registro foi alterado/);
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar registros' }));
+  await screen.findByText('Registros e garagem atualizados.');
+  expect(screen.queryByRole('button', { name: 'Salvar correção' })).toBeNull();
+  expect((screen.getByLabelText('Observações') as HTMLTextAreaElement).value).toBe('rascunho');
+  fireEvent.click(screen.getByRole('button', { name: /^Corrigir$/ }));
+  expect((screen.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('54322');
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'novo ajuste' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ expectedRevision: 1, replacementValues: expect.objectContaining({ km: 54322 }) }) })));
 });
 
 test('history shows service details and Brazilian currency without editing', async () => {

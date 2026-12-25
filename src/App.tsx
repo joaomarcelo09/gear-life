@@ -28,6 +28,7 @@ export default function App() {
   const [editing, setEditing] = useState<Editor | null>(null);
   const [reason, setReason] = useState('');
   const [showRecords, setShowRecords] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   const currentRequest = useRef(0);
   const currentVehicle = useRef('');
@@ -65,7 +66,12 @@ export default function App() {
     setBusy(true);
     try {
       await refreshAfterMaintenance(vehicleId);
-      if (currentVehicle.current === vehicleId) setMessage('Registros e garagem atualizados.');
+      if (currentVehicle.current === vehicleId) {
+        setEditing(null);
+        setReason('');
+        setRefreshVersion(value => value + 1);
+        setMessage('Registros e garagem atualizados.');
+      }
     } catch {
       if (currentVehicle.current === vehicleId) setMessage('Não foi possível atualizar os registros e a garagem.');
     } finally { setBusy(false); }
@@ -255,7 +261,7 @@ export default function App() {
         {activeVehicle && showRecords && records && <section className="empty-state">
           <h2>Registros de {activeVehicle.vehicle.nickname}</h2>
           <button type="button" disabled={busy} onClick={() => retryRefresh(readingVehicle)}>Atualizar registros</button>
-          <MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy} setBusy={setBusy} onSaved={refreshAfterMaintenance} />
+          <MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy} setBusy={setBusy} onSaved={refreshAfterMaintenance} refreshVersion={refreshVersion} />
           <h3>Leituras</h3>
           <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" disabled={busy} onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
           <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}

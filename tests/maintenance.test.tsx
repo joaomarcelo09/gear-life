@@ -33,8 +33,9 @@ test('retains a multi-action draft on failure and submits it on retry', async ()
 test('filters events by the same action and totals only visible costs', () => {
   const event = (eventId: string, costCents: number | null) => ({ event: { eventId, vehicleId: 'v', serviceDate: '2024-01-01', km: 1, costCents, notes: null, evidenceReference: null, createdAt: '', revision: 1 }, actions: [{ actionId: eventId, eventId, vehicleComponentId: eventId, type: 'INSPECTION' as const, findings: null, baselinePrecision: 'UNKNOWN' as const, ruleId: null, ruleVersion: null }] });
   render(<HistoryFilters components={components} history={[event('one', 0), event('two', null)]}>{entries => <ul>{entries.map(item => <li key={item.event.eventId}>{item.event.eventId}</li>)}</ul>}</HistoryFilters>);
+  expect(screen.getByText(/2 manutenções · 1 com custo informado/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Filtrar componente'), { target: { value: 'one' } });
-  expect(screen.getByText(/1 manutenções · 1 com custo informado · Total/).textContent).toContain('0,00');
+  expect(screen.getByText(/1 manutenção · 1 com custo informado · Total/).textContent).toContain('0,00');
   expect(within(screen.getByRole('list')).getByText('one')).toBeTruthy();
 });
 
@@ -55,11 +56,30 @@ test('keeps fields locked until a pending save finishes', async () => {
   await screen.findByText('Manutenção salva.');
 });
 
+test('clears a previous success when a new submission fails validation', async () => {
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Contracts['record_maintenance'][1]);
+  render(<MaintenanceEntry vehicleId="v" components={components} busy={false} setBusy={() => {}} onSaved={async () => {}} />);
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await screen.findByText('Manutenção salva.');
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-02' } });
+  expect(screen.queryByText('Manutenção salva.')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '130' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  fireEvent.change(screen.getByLabelText('Custo em reais (opcional)'), { target: { value: 'inválido' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect(screen.getByRole('alert').textContent).toContain('Informe um custo válido');
+  expect(screen.queryByText('Manutenção salva.')).toBeNull();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 test('unfiltered history retains events without actions and formats zero cost', () => {
   const entry = { event: { eventId: 'empty', vehicleId: 'v', serviceDate: '2024-01-01', km: 1, costCents: 0, notes: null, evidenceReference: null, createdAt: '', revision: 1 }, actions: [] };
   render(<HistoryFilters components={components} history={[entry]}>{entries => <p>{entries.length} visíveis</p>}</HistoryFilters>);
   expect(screen.getByText('1 visíveis')).toBeTruthy();
-  expect(screen.getByText(/1 manutenções · 1 com custo informado/).textContent).toContain('0,00');
+  expect(screen.getByText(/1 manutenção · 1 com custo informado/).textContent).toContain('0,00');
   fireEvent.change(screen.getByLabelText('Filtrar componente'), { target: { value: 'one' } });
   expect(screen.getByText('0 visíveis')).toBeTruthy();
 });
