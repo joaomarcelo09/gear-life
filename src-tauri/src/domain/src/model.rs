@@ -1,4 +1,5 @@
 use crate::catalog::Catalog;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
@@ -97,9 +98,10 @@ fn local_file(base: &Path, path: &str) -> Result<std::path::PathBuf, String> {
     Ok(file)
 }
 
-fn read_model(base: &Path, path: &str) -> Result<Value, String> {
+fn read_model(base: &Path, path: &str) -> Result<(Value, Vec<Vec<u8>>), String> {
     let file = local_file(base, path)?;
     let data = std::fs::read(&file).map_err(|e| e.to_string())?;
+    let mut binary = None;
     let json = match file.extension().and_then(|s| s.to_str()) {
         Some("gltf") => data.as_slice(),
         Some("glb") => {
@@ -112,7 +114,19 @@ fn read_model(base: &Path, path: &str) -> Result<Value, String> {
                 return Err("invalid GLB header".into());
             }
             let length = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
-            data.get(20..20 + length).ok_or("invalid GLB JSON chunk")?
+            let end = 20usize
+                .checked_add(length)
+                .ok_or("invalid GLB JSON chunk")?;
+            let json = data.get(20..end).ok_or("invalid GLB JSON chunk")?;
+            if end < data.len() {
+                let header = data.get(end..end + 8).ok_or("invalid GLB binary chunk")?;
+                let length = u32::from_le_bytes(header[0..4].try_into().unwrap()) as usize;
+                if &header[4..8] != b"BIN\0" || end + 8 + length != data.len() {
+                    return Err("invalid GLB binary chunk".into());
+                }
+                binary = Some(data[end + 8..].to_vec());
+            }
+            json
         }
         _ => return Err("model must be glTF or GLB".into()),
     };
@@ -121,19 +135,48 @@ fn read_model(base: &Path, path: &str) -> Result<Value, String> {
     if model.pointer("/asset/version").and_then(Value::as_str) != Some("2.0") {
         return Err("model must use glTF 2.0".into());
     }
-    for collection in ["buffers", "images"] {
-        if let Some(items) = model.get(collection).and_then(Value::as_array) {
-            for item in items {
-                if let Some(uri) = item.get("uri").and_then(Value::as_str) {
-                    if !uri.starts_with("data:") {
-                        let parent = file.parent().ok_or("model has no parent")?;
-                        local_file(parent, uri)?;
+    let parent = file.parent().ok_or("model has no parent")?;
+    let mut buffers = Vec::new();
+    if let Some(items) = model.get("buffers").and_then(Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            let bytes = match item.get("uri") {
+                Some(uri) => {
+                    let uri = uri.as_str().ok_or("invalid buffer URI")?;
+                    if uri.starts_with("data:") {
+                        let (header, contents) = uri.split_once(',').ok_or("invalid data URI")?;
+                        if !header.ends_with(";base64") {
+                            return Err("unsupported buffer data URI".into());
+                        }
+                        STANDARD
+                            .decode(contents)
+                            .map_err(|_| "invalid buffer data URI")?
+                    } else {
+                        std::fs::read(local_file(parent, uri)?).map_err(|e| e.to_string())?
                     }
+                }
+                None if index == 0 => binary.take().ok_or("missing GLB binary payload")?,
+                None => return Err("missing buffer URI".into()),
+            };
+            let length = item
+                .get("byteLength")
+                .and_then(Value::as_u64)
+                .ok_or("invalid buffer length")?;
+            if length == 0 || length > bytes.len() as u64 {
+                return Err("truncated buffer".into());
+            }
+            buffers.push(bytes[..length as usize].to_vec());
+        }
+    }
+    if let Some(images) = model.get("images").and_then(Value::as_array) {
+        for image in images {
+            if let Some(uri) = image.get("uri").and_then(Value::as_str) {
+                if !uri.starts_with("data:") {
+                    local_file(parent, uri)?;
                 }
             }
         }
     }
-    Ok(model)
+    Ok((model, buffers))
 }
 
 fn vector<const N: usize>(value: Option<&Value>, default: [f64; N]) -> Result<[f64; N], String> {
@@ -158,27 +201,164 @@ fn close(a: &[f64], b: &[f64]) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 0.00001)
 }
 
-fn displayable_mesh(mesh: &Value, model: &Value) -> bool {
-    let Some(accessors) = model.get("accessors").and_then(Value::as_array) else {
+fn accessor_data<'a>(
+    model: &'a Value,
+    buffers: &'a [Vec<u8>],
+    index: u64,
+) -> Option<(&'a [u8], usize, usize, u64, &'a str)> {
+    let accessor = model
+        .get("accessors")?
+        .as_array()?
+        .get(usize::try_from(index).ok()?)?;
+    if accessor.get("sparse").is_some() {
+        return None;
+    }
+    let kind = accessor.get("type")?.as_str()?;
+    let components = match kind {
+        "SCALAR" => 1usize,
+        "VEC2" => 2,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        _ => return None,
+    };
+    let component = accessor.get("componentType")?.as_u64()?;
+    let width = match component {
+        5120 | 5121 => 1usize,
+        5122 | 5123 => 2,
+        5125 | 5126 => 4,
+        _ => return None,
+    };
+    let count = usize::try_from(accessor.get("count")?.as_u64()?).ok()?;
+    if count == 0 {
+        return None;
+    }
+    let view_index = usize::try_from(accessor.get("bufferView")?.as_u64()?).ok()?;
+    let view = model.get("bufferViews")?.as_array()?.get(view_index)?;
+    let buffer_index = usize::try_from(view.get("buffer")?.as_u64()?).ok()?;
+    let buffer = buffers.get(buffer_index)?;
+    let view_offset = optional_usize(view, "byteOffset")?;
+    let view_length = usize::try_from(view.get("byteLength")?.as_u64()?).ok()?;
+    let view_end = view_offset.checked_add(view_length)?;
+    let bytes = buffer.get(view_offset..view_end)?;
+    let offset = optional_usize(accessor, "byteOffset")?;
+    let element = width.checked_mul(components)?;
+    let stride = match view.get("byteStride") {
+        Some(value) => usize::try_from(value.as_u64()?).ok()?,
+        None => element,
+    };
+    if stride < element || stride % width != 0 || offset % width != 0 || view_offset % width != 0 {
+        return None;
+    }
+    let end = offset
+        .checked_add((count - 1).checked_mul(stride)?)?
+        .checked_add(element)?;
+    Some((bytes.get(offset..end)?, count, stride, component, kind))
+}
+
+fn optional_usize(value: &Value, key: &str) -> Option<usize> {
+    match value.get(key) {
+        Some(value) => usize::try_from(value.as_u64()?).ok(),
+        None => Some(0),
+    }
+}
+
+fn compatible_attribute(name: &str, component: u64, kind: &str) -> bool {
+    match name {
+        "POSITION" | "NORMAL" => component == 5126 && kind == "VEC3",
+        "TANGENT" => component == 5126 && kind == "VEC4",
+        name if name.starts_with("TEXCOORD_") => {
+            matches!(component, 5121 | 5123 | 5126) && kind == "VEC2"
+        }
+        name if name.starts_with("COLOR_") => {
+            matches!(component, 5121 | 5123 | 5126) && matches!(kind, "VEC3" | "VEC4")
+        }
+        name if name.starts_with("JOINTS_") => matches!(component, 5121 | 5123) && kind == "VEC4",
+        name if name.starts_with("WEIGHTS_") => {
+            matches!(component, 5121 | 5123 | 5126) && kind == "VEC4"
+        }
+        name => name.starts_with('_'),
+    }
+}
+
+fn displayable_mesh(mesh: &Value, model: &Value, buffers: &[Vec<u8>]) -> bool {
+    let Some(primitives) = mesh.get("primitives").and_then(Value::as_array) else {
         return false;
     };
-    mesh.get("primitives")
-        .and_then(Value::as_array)
-        .is_some_and(|primitives| {
-            !primitives.is_empty()
-                && primitives.iter().all(|primitive| {
-                    primitive
-                        .pointer("/attributes/POSITION")
+    !primitives.is_empty()
+        && primitives.iter().all(|primitive| {
+            let Some(attributes) = primitive.get("attributes").and_then(Value::as_object) else {
+                return false;
+            };
+            let Some((_, count, _, 5126, "VEC3")) = attributes
+                .get("POSITION")
+                .and_then(Value::as_u64)
+                .and_then(|i| accessor_data(model, buffers, i))
+            else {
+                return false;
+            };
+            if !attributes.iter().all(|(name, value)| {
+                value
+                    .as_u64()
+                    .and_then(|i| accessor_data(model, buffers, i))
+                    .is_some_and(|(_, n, _, component, kind)| {
+                        n == count && compatible_attribute(name, component, kind)
+                    })
+            }) {
+                return false;
+            }
+            match primitive.get("indices") {
+                None => true,
+                Some(value) => {
+                    let Some(accessor) = value
+                        .as_u64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .and_then(|i| model.get("accessors")?.as_array()?.get(i))
+                    else {
+                        return false;
+                    };
+                    if accessor
+                        .get("normalized")
+                        .is_some_and(|v| v != &Value::Bool(false))
+                    {
+                        return false;
+                    }
+                    let Some(view) = accessor
+                        .get("bufferView")
                         .and_then(Value::as_u64)
-                        .and_then(|i| accessors.get(i as usize))
-                        .is_some_and(|accessor| {
-                            accessor.get("type").and_then(Value::as_str) == Some("VEC3")
-                                && accessor
-                                    .get("count")
-                                    .and_then(Value::as_u64)
-                                    .is_some_and(|count| count > 0)
-                        })
-                })
+                        .and_then(|i| usize::try_from(i).ok())
+                        .and_then(|i| model.get("bufferViews")?.as_array()?.get(i))
+                    else {
+                        return false;
+                    };
+                    if view.get("byteStride").is_some() {
+                        return false;
+                    }
+                    let Some((bytes, index_count, stride, component, "SCALAR")) = value
+                        .as_u64()
+                        .and_then(|i| accessor_data(model, buffers, i))
+                    else {
+                        return false;
+                    };
+                    if !matches!(component, 5121 | 5123 | 5125) {
+                        return false;
+                    }
+                    (0..index_count).all(|i| {
+                        let offset = i * stride;
+                        let index = match component {
+                            5121 => bytes[offset] as u32,
+                            5123 => {
+                                u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+                                    as u32
+                            }
+                            5125 => {
+                                u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+                            }
+                            _ => unreachable!(),
+                        };
+                        (index as u64) < count as u64
+                    })
+                }
+            }
         })
 }
 
@@ -247,7 +427,7 @@ impl ModelManifest {
                 }
             }
         }
-        let model = read_model(bundle, &self.model_path)?;
+        let (model, buffers) = read_model(bundle, &self.model_path)?;
         let nodes = model
             .get("nodes")
             .and_then(Value::as_array)
@@ -311,7 +491,7 @@ impl ModelManifest {
                     .get("mesh")
                     .and_then(Value::as_u64)
                     .and_then(|i| meshes.get(i as usize))
-                    .is_none_or(|mesh| !displayable_mesh(mesh, &model))
+                    .is_none_or(|mesh| !displayable_mesh(mesh, &model, &buffers))
             {
                 return Err(format!(
                     "mapped node must be a root mesh with TRS: {}",
@@ -332,12 +512,16 @@ impl ModelManifest {
             {
                 return Err(format!("invalid transform: {}", mapping.node));
             }
-            if !close(&t.position, &vector(node.get("translation"), [0.0; 3])?)
-                || !close(
-                    &t.rotation,
-                    &vector(node.get("rotation"), [0.0, 0.0, 0.0, 1.0])?,
-                )
-                || !close(&t.scale, &vector(node.get("scale"), [1.0; 3])?)
+            let position = vector(node.get("translation"), [0.0; 3])?;
+            let rotation = vector(node.get("rotation"), [0.0, 0.0, 0.0, 1.0])?;
+            let scale = vector(node.get("scale"), [1.0; 3])?;
+            let node_norm: f64 = rotation.iter().map(|n| n * n).sum();
+            if (node_norm - 1.0).abs() > 0.00001 || scale.iter().any(|n| *n <= 0.0) {
+                return Err(format!("invalid node transform: {}", mapping.node));
+            }
+            if !close(&t.position, &position)
+                || !close(&t.rotation, &rotation)
+                || !close(&t.scale, &scale)
             {
                 return Err(format!(
                     "original transform differs from node: {}",
