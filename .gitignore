@@ -3,6 +3,7 @@ node_modules/
 dist/
 coverage/
 src-tauri/target/
+src-tauri/gen/
 *.db
 *.db-*
 *.sqlite

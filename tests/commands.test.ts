@@ -17,7 +17,7 @@ test('all wrappers use their exact command name and request envelope', async () 
   await commands.recordMaintenance({ ...fixture, actions: [{ ...fixture.actions[0], type: 'INSPECTION' }] });
   await commands.listMaintenanceHistory({ vehicleId: 'v' });
   await commands.correctRecord({ entityType: 'VEHICLE', entityId: 'v', expectedRevision: 0, replacementValues: { nickname: 'n', usageProfile: null }, reason: 'fix' });
-  await commands.exportBackup({ destination: 'backup' });
+  await commands.exportBackup({});
   expect(invoke.mock.calls.map(([name]) => name)).toEqual(['list_vehicle_templates', 'create_vehicle', 'get_vehicle', 'list_components', 'get_component_projection', 'get_vehicle_projections', 'record_odometer', 'record_maintenance', 'list_maintenance_history', 'correct_record', 'export_backup']);
   expect(invoke.mock.calls[7][1]).toEqual({ request: fixture });
 });
