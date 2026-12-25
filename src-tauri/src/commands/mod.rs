@@ -45,14 +45,6 @@ fn storage() -> IpcError {
     }
 }
 
-fn not_implemented() -> IpcError {
-    IpcError {
-        code: "NOT_IMPLEMENTED".into(),
-        field: None,
-        message: "This operation is not available yet".into(),
-    }
-}
-
 fn decode<T: DeserializeOwned>(request: Option<Value>) -> Result<T, IpcError> {
     serde_json::from_value(request.ok_or_else(invalid)?).map_err(|_| invalid())
 }
@@ -113,18 +105,6 @@ pub fn list_vehicle_templates(
             .map_err(|_| storage())?;
         Ok(ListVehicleTemplatesResponse { templates })
     })
-}
-
-macro_rules! command {
-    ($name:ident, $request:ty, $response:ty, $validate:expr) => {
-        #[tauri::command]
-        pub fn $name(request: Option<Value>) -> Result<$response, IpcError> {
-            let request: $request = decode(request)?;
-            let validate: fn(&$request) -> DomainResult<()> = $validate;
-            validate(&request)?;
-            Err(not_implemented())
-        }
-    };
 }
 
 fn garage_error(error: StorageError) -> IpcError {
@@ -217,18 +197,81 @@ pub fn environment(
     Ok(serde_json::json!({"demo": database.demo}))
 }
 
-command!(
-    get_component_projection,
-    GetComponentProjectionRequest,
-    GetComponentProjectionResponse,
-    |r| required(&r.vehicle_component_id.0, "vehicleComponentId")
-);
-command!(
-    get_vehicle_projections,
-    GetVehicleProjectionsRequest,
-    GetVehicleProjectionsResponse,
-    |r| required(&r.vehicle_id.0, "vehicleId")
-);
+#[tauri::command]
+pub fn get_component_projection(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<GetComponentProjectionResponse, IpcError> {
+    let request: GetComponentProjectionRequest = decode(request)?;
+    required(&request.vehicle_component_id.0, "vehicleComponentId")?;
+    let date = request.as_of_date.unwrap_or_else(today);
+    database.with_repository(|r| {
+        Ok(GetComponentProjectionResponse {
+            projection: r
+                .component_projection(&request.vehicle_component_id.0, &date)
+                .map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn get_vehicle_projections(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<GetVehicleProjectionsResponse, IpcError> {
+    let request: GetVehicleProjectionsRequest = decode(request)?;
+    required(&request.vehicle_id.0, "vehicleId")?;
+    let date = request.as_of_date.unwrap_or_else(today);
+    database.with_repository(|r| {
+        r.vehicle_projections(&request.vehicle_id.0, &date)
+            .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn declare_baseline(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<DeclareBaselineResponse, IpcError> {
+    let request: DeclareBaselineRequest = decode(request)?;
+    required(&request.vehicle_component_id.0, "vehicleComponentId")?;
+    if let Some(date) = &request.date {
+        validate_not_future(date, &today(), "date")?;
+    }
+    database.with_repository(|r| {
+        Ok(DeclareBaselineResponse {
+            baseline: r.declare_baseline(&request).map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn set_user_reference(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<SetUserReferenceResponse, IpcError> {
+    let request: SetUserReferenceRequest = decode(request)?;
+    required(&request.vehicle_component_id.0, "vehicleComponentId")?;
+    database.with_repository(|r| {
+        Ok(SetUserReferenceResponse {
+            user_reference: r.set_user_reference(&request).map_err(garage_error)?,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn clear_user_reference(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<ClearUserReferenceResponse, IpcError> {
+    let request: ClearUserReferenceRequest = decode(request)?;
+    required(&request.vehicle_component_id.0, "vehicleComponentId")?;
+    database.with_repository(|r| {
+        r.clear_user_reference(&request.vehicle_component_id.0)
+            .map_err(garage_error)?;
+        Ok(ClearUserReferenceResponse {})
+    })
+}
 #[tauri::command]
 pub fn record_odometer(
     request: Option<Value>,
@@ -609,10 +652,6 @@ mod tests {
             serde_json::to_value(storage()).unwrap(),
             fixtures["storage"]
         );
-        assert_eq!(
-            serde_json::to_value(not_implemented()).unwrap(),
-            fixtures["notImplemented"]
-        );
     }
 
     #[test]
@@ -628,6 +667,9 @@ mod tests {
                 list_components,
                 get_component_projection,
                 get_vehicle_projections,
+                declare_baseline,
+                set_user_reference,
+                clear_user_reference,
                 record_odometer,
                 record_maintenance,
                 list_maintenance_history,
@@ -649,6 +691,9 @@ mod tests {
             "list_components",
             "get_component_projection",
             "get_vehicle_projections",
+            "declare_baseline",
+            "set_user_reference",
+            "clear_user_reference",
             "record_odometer",
             "record_maintenance",
             "list_maintenance_history",
@@ -685,18 +730,6 @@ mod tests {
 
     #[test]
     fn requests_validate_and_unimplemented_commands_return_safe_errors() {
-        assert_eq!(
-            get_component_projection(Some(json!({"vehicleComponentId":"c"})))
-                .unwrap_err()
-                .code,
-            "NOT_IMPLEMENTED"
-        );
-        assert_eq!(
-            get_vehicle_projections(Some(json!({"vehicleId":"v"})))
-                .unwrap_err()
-                .code,
-            "NOT_IMPLEMENTED"
-        );
         let fixture: Value = serde_json::from_str(include_str!(
             "../domain/tests/fixtures/record_maintenance.json"
         ))

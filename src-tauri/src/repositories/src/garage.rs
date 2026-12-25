@@ -25,7 +25,7 @@ pub(super) fn timestamp(connection: &Connection) -> Result<String, StorageError>
 }
 
 fn summary(connection: &Connection, vehicle_id: &str) -> Result<VehicleSummary, StorageError> {
-    let (vehicle, template_data, latest_km, reading_date, component_total) = connection.query_row(
+    let (vehicle, template_data, latest_km, reading_date, _component_total) = connection.query_row(
         "SELECT v.id, v.nickname, v.template_id, v.template_version, v.usage_profile, v.created_at, v.revision, t.data, r.km, r.reading_date, (SELECT count(*) FROM vehicle_components c WHERE c.vehicle_id=v.id) FROM vehicles v JOIN catalog_templates t ON t.snapshot_id=v.snapshot_id AND t.external_id=v.template_id JOIN (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events) r ON r.id=(SELECT id FROM (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events) WHERE vehicle_id=v.id ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1) WHERE v.id=?1",
         [vehicle_id], |row| {
             let vehicle = json!({
@@ -41,8 +41,11 @@ fn summary(connection: &Connection, vehicle_id: &str) -> Result<VehicleSummary, 
         }).optional()?.ok_or(StorageError::NotFound)?;
     let template: serde_json::Value = serde_json::from_str(&template_data)
         .map_err(|error| StorageError::Catalog(error.to_string()))?;
+    let day: String =
+        connection.query_row("SELECT date('now','localtime')", [], |row| row.get(0))?;
+    let date = CivilDate::parse(&day).map_err(|e| StorageError::Catalog(e.message))?;
     let component_counts =
-        json!({"total": component_total, "tracked": 0, "due": 0, "unknown": component_total});
+        super::projection::vehicle_projections(connection, vehicle_id, &date)?.counts;
     parse(json!({
         "vehicle": vehicle,
         "template": template["template"],
@@ -216,6 +219,7 @@ impl Repository {
         request: &RecordOdometerRequest,
     ) -> Result<(OdometerReading, VehicleSummary), StorageError> {
         let transaction = self.connection.transaction()?;
+        let prior = super::projection::projection_conflicts(&transaction, &request.vehicle_id.0)?;
         summary(&transaction, &request.vehicle_id.0)?;
         super::maintenance::validate_chronology(
             &transaction,
@@ -238,6 +242,7 @@ impl Repository {
         let reading = parse(
             json!({"readingId":reading_id,"vehicleId":request.vehicle_id.0,"readingDate":request.reading_date,"km":request.kilometres,"createdAt":now,"revision":0}),
         )?;
+        super::projection::validate_vehicle(&transaction, &request.vehicle_id.0, &prior)?;
         let vehicle = summary(&transaction, &request.vehicle_id.0)?;
         transaction.commit()?;
         Ok((reading, vehicle))

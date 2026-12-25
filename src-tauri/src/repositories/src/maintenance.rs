@@ -48,6 +48,7 @@ impl Repository {
         request: &RecordMaintenanceRequest,
     ) -> Result<RecordMaintenanceResponse, StorageError> {
         let transaction = self.connection.transaction()?;
+        let prior = super::projection::projection_conflicts(&transaction, &request.vehicle_id.0)?;
         let exists: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM vehicles WHERE id=?1)",
             [&request.vehicle_id.0],
@@ -124,6 +125,7 @@ impl Repository {
             }
             actions.push(action);
         }
+        super::projection::validate_vehicle(&transaction, &request.vehicle_id.0, &prior)?;
         transaction.commit()?;
         Ok(RecordMaintenanceResponse {
             event,

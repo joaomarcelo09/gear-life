@@ -492,6 +492,12 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
         schedule_state: state,
         strategy,
         baseline: schedule.as_ref().and_then(|b| b.declaration.clone()),
+        schedule_baseline: schedule.clone(),
+        evidence_class,
+        mileage_is_stale: input
+            .latest_reading
+            .as_ref()
+            .is_some_and(|r| r.reading_date < input.as_of_date),
         reference: input.rule.clone(),
         user_reference: input.user_reference.clone(),
         source: input.source.clone(),
