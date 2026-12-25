@@ -1,21 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { CorrectionEditor, CorrectionHistory, labels, type Editor } from './CorrectionDetails';
 import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
 
 function identity(template: VehicleTemplate, demo = false) {
   if (demo) return `${template.make} ${template.model} · modelo fictício`;
   return `${template.make} ${template.model} ${template.modelYear} · ${template.variant} · ${template.engine} · ${template.body} · ${template.market}`;
-}
-
-const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
-
-function auditValues(values: unknown, components: Contracts['list_components'][1]['components']) {
-  if (!values || typeof values !== 'object') return null;
-  return Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
-    let display = value == null || value === '' ? 'Não informado' : String(value);
-    if (key === 'vehicleComponentId') display = components.find(item => item.component.vehicleComponentId === value)?.definition.displayName ?? 'Componente indisponível';
-    else display = labels[display] ?? display;
-    return <li key={key}>{labels[key] ?? key}: {display}</li>;
-  });
 }
 
 export default function App() {
@@ -35,7 +24,7 @@ export default function App() {
   const [records, setRecords] = useState<Contracts['correction_records'][1] | null>(null);
   const [components, setComponents] = useState<Contracts['list_components'][1]['components']>([]);
   const [history, setHistory] = useState<Contracts['list_maintenance_history'][1]['entries']>([]);
-  const [editing, setEditing] = useState<{ entityType: EntityType; entityId: string; expectedRevision: number; values: Record<string, string> } | null>(null);
+  const [editing, setEditing] = useState<Editor | null>(null);
   const [reason, setReason] = useState('');
   const [showRecords, setShowRecords] = useState(false);
 
@@ -58,7 +47,8 @@ export default function App() {
       setRecords(data);
       setHistory(events.entries);
       setMessage('');
-    } catch { if (request === currentRequest.current) setMessage('Não foi possível carregar os registros.'); }
+      return true;
+    } catch { if (request === currentRequest.current) setMessage('Não foi possível carregar os registros.'); return false; }
   }
 
   function editRecord(entityType: EntityType, entityId: string, expectedRevision: number, values: Record<string, string | number | null>) {
@@ -72,9 +62,9 @@ export default function App() {
     const values: Record<string, string | number | null> = { ...editing.values };
     for (const key of ['km', 'costCents', 'ruleVersion']) {
       if (key in values) {
-        const value = values[key];
+        const value = String(values[key]).trim();
         if (value === '' && key !== 'km') values[key] = null;
-        else if (value === '' || !Number.isSafeInteger(Number(value)) || Number(value) < 0) { setMessage('Informe números inteiros válidos.'); return; }
+        else if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) { setMessage('Informe números inteiros válidos.'); return; }
         else values[key] = Number(value);
       }
     }
@@ -82,9 +72,20 @@ export default function App() {
     setBusy(true);
     try {
       await commands.correctRecord({ entityType: editing.entityType, entityId: editing.entityId, expectedRevision: editing.expectedRevision, replacementValues: values as ReplacementValues, reason });
-      const garage = await commands.listVehicles({});
-      setVehicles(garage.vehicles);
-      await openRecords(readingVehicle);
+      if (currentVehicle.current === readingVehicle) {
+        setEditing(null);
+        setRecords(null);
+      }
+      try {
+        const garage = await commands.listVehicles({});
+        setVehicles(garage.vehicles);
+        if (currentVehicle.current === readingVehicle) {
+          const refreshed = await openRecords(readingVehicle);
+          if (!refreshed && currentVehicle.current === readingVehicle) setMessage('Correção salva, mas não foi possível atualizar os registros.');
+        }
+      } catch {
+        if (currentVehicle.current === readingVehicle) setMessage('Correção salva, mas não foi possível atualizar a garagem.');
+      }
     } catch (error) {
       const code = (error as { code?: string })?.code;
       setMessage(code === 'REVISION_CONFLICT' ? 'O registro foi alterado. Atualize os registros e tente novamente.' : code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : 'Não foi possível corrigir. Confira os campos, o motivo e a ação selecionada.');
@@ -215,22 +216,12 @@ export default function App() {
           <h3>Leituras</h3>
           <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
           <h3>Manutenções</h3>
-          <ul>{history.map(({event, actions}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : `R$ ${(event.costCents / 100).toFixed(2)}`}
+          <ul>{history.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : `R$ ${(event.costCents / 100).toFixed(2)}`}
             <button type="button" onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
-            <ul>{actions.map(action => <li key={action.actionId}>{labels[action.type]} · {components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'} <button type="button" onClick={() => editRecord('MAINTENANCE_ACTION', action.actionId, records.actionRevisions[action.actionId], { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: null, ruleVersion: null })}>Corrigir ação</button></li>)}</ul>
+            <ul>{records.actions.filter(item => item.action.eventId === event.eventId).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'} <button type="button" onClick={() => editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: null, ruleVersion: null })}>Corrigir ação</button></li>)}</ul>
           </li>)}</ul>
-          {editing && <form onSubmit={correct}><h3>Corrigir registro</h3>
-            {Object.entries(editing.values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => <label key={key}>{({readingDate:'Data da leitura', serviceDate:'Data do serviço', km:'Quilometragem', costCents:'Custo em centavos (vazio para não informado)', notes:'Observações', evidenceReference:'Referência do comprovante', vehicleComponentId:'Componente', type:'Tipo de ação', findings:'Constatações', baselinePrecision:'Precisão', ruleId:'Identificador da regra', ruleVersion:'Versão da regra'} as Record<string,string>)[key]}
-              {key === 'vehicleComponentId' && <select value={value} onChange={e => setEditing({ ...editing, values: { ...editing.values, [key]: e.target.value, ruleId: '', ruleVersion: '' } })}>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select>}
-              {key === 'type' && <select value={value} onChange={e => setEditing({ ...editing, values: { ...editing.values, [key]: e.target.value } })}>{['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAIR', 'LUBRICATION'].map(option => <option key={option} value={option}>{labels[option] ?? option}</option>)}</select>}
-              {key === 'baselinePrecision' && <select value={value} onChange={e => setEditing({ ...editing, values: { ...editing.values, [key]: e.target.value } })}>{['EXACT', 'APPROXIMATE', 'UNKNOWN'].map(option => <option key={option} value={option}>{labels[option] ?? option}</option>)}</select>}
-              {!['vehicleComponentId', 'type', 'baselinePrecision'].includes(key) && <input value={value} type={key.endsWith('Date') ? 'date' : 'text'} required={['readingDate','serviceDate','km'].includes(key)} onChange={e => setEditing({ ...editing, values: { ...editing.values, [key]: e.target.value } })} />}
-            </label>)}
-            <label>Motivo da correção<input required value={reason} onChange={e => setReason(e.target.value)} /></label>
-            <button disabled={busy}>Salvar correção</button><button type="button" onClick={() => setEditing(null)}>Cancelar</button>
-          </form>}
-          <h3>Histórico de correções</h3>
-          {records.audits.length === 0 ? <p>Nenhuma correção registrada.</p> : <ul>{records.audits.map(audit => <li key={audit.auditId}><p>{audit.correctedAt} · {labels[audit.entityType] ?? 'Registro'} · revisão {audit.priorRevision} → {audit.newRevision}</p><p>Motivo: {audit.reason}</p><p>Antes:</p><ul>{auditValues(audit.priorValues, components)}</ul><p>Depois:</p><ul>{auditValues(audit.newValues, components)}</ul></li>)}</ul>}
+          {editing && <CorrectionEditor editing={editing} setEditing={setEditing} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} />}
+          <CorrectionHistory audits={records.audits} components={components} />
         </section>}
         <section className="empty-state">
           {templates.length === 0 ? (

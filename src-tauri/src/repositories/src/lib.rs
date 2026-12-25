@@ -1,6 +1,6 @@
+mod corrections;
 mod garage;
 mod maintenance;
-mod corrections;
 pub use corrections::CorrectionRecords;
 
 use std::fmt;

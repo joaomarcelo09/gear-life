@@ -347,45 +347,92 @@ fn corrections_are_atomic_revisioned_and_persisted() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("corrections.sqlite3");
     let mut repo = Repository::open(&path).unwrap();
-    repo.import_catalog(include_str!("../../../fixtures/demo.json")).unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
     let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
     let other = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"other","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
-    let component = repo.list_components(&request(json!({"vehicleId":vehicle}))).unwrap()[0].component.vehicle_component_id.0.clone();
-    let foreign = repo.list_components(&request(json!({"vehicleId":other}))).unwrap()[0].component.vehicle_component_id.0.clone();
-    let reading = repo.record_odometer(&request(json!({"vehicleId":vehicle,"readingDate":"2024-02-01","kilometres":500}))).unwrap().0;
-    assert!(repo.record_odometer(&request(json!({"vehicleId":vehicle,"readingDate":"2024-03-01","kilometres":200}))).is_err());
+    let component = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap()[0]
+        .component
+        .vehicle_component_id
+        .0
+        .clone();
+    let foreign = repo
+        .list_components(&request(json!({"vehicleId":other})))
+        .unwrap()[0]
+        .component
+        .vehicle_component_id
+        .0
+        .clone();
+    let reading = repo
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-02-01","kilometres":500}),
+        ))
+        .unwrap()
+        .0;
+    assert!(repo
+        .record_odometer(&request(
+            json!({"vehicleId":vehicle,"readingDate":"2024-03-01","kilometres":200})
+        ))
+        .is_err());
     let mut correction = json!({"entityType":"ODOMETER_READING","entityId":reading.reading_id.0,"expectedRevision":0,"replacementValues":{"readingDate":"2024-02-02","km":200},"reason":"mistyped"});
     assert!(repo.correct_record(&request(correction.clone())).is_ok());
-    assert!(matches!(repo.correct_record(&request(correction.clone())), Err(StorageError::RevisionConflict)));
+    assert!(matches!(
+        repo.correct_record(&request(correction.clone())),
+        Err(StorageError::RevisionConflict)
+    ));
     correction["expectedRevision"] = json!(1);
     correction["reason"] = json!(" ");
     assert!(repo.correct_record(&request(correction.clone())).is_err());
     correction["reason"] = json!("wrong");
     correction["replacementValues"]["km"] = json!(50);
-    assert!(matches!(repo.correct_record(&request(correction)), Err(StorageError::ChronologyConflict)));
+    assert!(matches!(
+        repo.correct_record(&request(correction)),
+        Err(StorageError::ChronologyConflict)
+    ));
     let event = repo.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":300,"costCents":500,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}))).unwrap();
     repo.correct_record(&request(json!({"entityType":"MAINTENANCE_EVENT","entityId":event.event.event_id.0,"expectedRevision":0,"replacementValues":{"serviceDate":"2024-03-02","km":310,"costCents":0,"notes":"corrected","evidenceReference":null},"reason":"receipt"}))).unwrap();
     let mut action = json!({"entityType":"MAINTENANCE_ACTION","entityId":event.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":foreign,"type":"REPAIR","findings":"fixed","baselinePrecision":"EXACT","ruleId":null,"ruleVersion":null},"reason":"wrong action"});
-    assert!(matches!(repo.correct_record(&request(action.clone())), Err(StorageError::InvalidAction)));
+    assert!(matches!(
+        repo.correct_record(&request(action.clone())),
+        Err(StorageError::InvalidAction)
+    ));
     action["replacementValues"]["vehicleComponentId"] = json!(component);
     let mut mismatch = action.clone();
     mismatch["replacementValues"]["ruleId"] = json!("wrong");
     mismatch["replacementValues"]["ruleVersion"] = json!(1);
     assert!(repo.correct_record(&request(mismatch)).is_err());
-    repo.correct_record(&request(action)).unwrap();
+    let snapshot = repo.correction_records(&vehicle).unwrap().actions.remove(0);
+    assert_eq!(snapshot.revision, 0);
+    assert_eq!(snapshot.action.findings, None);
+    repo.correct_record(&request(action.clone())).unwrap();
+    assert!(matches!(
+        repo.correct_record(&request(action)),
+        Err(StorageError::RevisionConflict)
+    ));
+    let latest = repo.correction_records(&vehicle).unwrap().actions.remove(0);
+    assert_eq!(latest.revision, 1);
+    assert_eq!(latest.action.findings.as_deref(), Some("fixed"));
     let corrected = history(&repo, json!({"vehicleId":vehicle}));
     assert!(corrected.entries[0].actions[0].rule_id.is_some());
     let audits = repo.correction_records(&vehicle).unwrap().audits;
     assert_eq!(audits[0].new_values["ruleId"], json!("normal"));
     assert_eq!(repo.correction_records(&vehicle).unwrap().audits.len(), 3);
     assert_eq!(repo.correction_records(&other).unwrap().audits.len(), 0);
-    assert!(repo.connection().execute("DELETE FROM correction_audits", []).is_err());
+    assert!(repo
+        .connection()
+        .execute("DELETE FROM correction_audits", [])
+        .is_err());
     drop(repo);
     let repo = Repository::open(&path).unwrap();
     let history = history(&repo, json!({"vehicleId":vehicle}));
     assert_eq!(history.entries[0].event.cost_cents.unwrap().get(), 0);
     assert_eq!(history.entries[0].event.service_date.as_str(), "2024-03-02");
-    assert_eq!(serde_json::to_value(&history.entries[0].actions[0]).unwrap()["type"], "REPAIR");
+    assert_eq!(
+        serde_json::to_value(&history.entries[0].actions[0]).unwrap()["type"],
+        "REPAIR"
+    );
     assert_eq!(repo.get_vehicle(&vehicle).unwrap().latest_km.get(), 310);
     assert_eq!(repo.correction_records(&vehicle).unwrap().audits.len(), 3);
 }
@@ -395,15 +442,38 @@ fn populated_schema_five_upgrades_and_reopens() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("schema-five.sqlite3");
     let mut repo = Repository::open(&path).unwrap();
-    repo.import_catalog(include_str!("../../../fixtures/demo.json")).unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
     let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
-    let component = repo.list_components(&request(json!({"vehicleId":vehicle}))).unwrap()[0].component.vehicle_component_id.0.clone();
+    let component = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap()[0]
+        .component
+        .vehicle_component_id
+        .0
+        .clone();
     repo.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}))).unwrap();
     repo.connection().execute_batch("DROP TABLE correction_audits; ALTER TABLE maintenance_actions DROP COLUMN revision; PRAGMA user_version=5;").unwrap();
     drop(repo);
     let repo = Repository::open(&path).unwrap();
-    assert_eq!(history(&repo, json!({"vehicleId":vehicle})).totals.event_count, 1);
-    assert_eq!(*repo.correction_records(&vehicle).unwrap().action_revisions.values().next().unwrap(), 0);
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        1
+    );
+    assert_eq!(
+        repo.correction_records(&vehicle).unwrap().actions[0].revision,
+        0
+    );
     drop(repo);
-    assert_eq!(Repository::open(&path).unwrap().get_vehicle(&vehicle).unwrap().latest_km.get(), 200);
+    assert_eq!(
+        Repository::open(&path)
+            .unwrap()
+            .get_vehicle(&vehicle)
+            .unwrap()
+            .latest_km
+            .get(),
+        200
+    );
 }

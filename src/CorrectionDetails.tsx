@@ -1,0 +1,54 @@
+import type { FormEvent } from 'react';
+import type { Contracts, EntityType } from './commands';
+
+type Components = Contracts['list_components'][1]['components'];
+type Audit = Contracts['correction_records'][1]['audits'][number];
+type Field = 'readingDate' | 'serviceDate' | 'km' | 'costCents' | 'notes' | 'evidenceReference' | 'vehicleComponentId' | 'type' | 'findings' | 'baselinePrecision' | 'ruleId' | 'ruleVersion';
+export type Editor = { entityType: EntityType; entityId: string; expectedRevision: number; values: Partial<Record<Field, string>> };
+
+export const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
+
+function label(value: string): string {
+  return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value;
+}
+
+function AuditValues({ values, components }: { values: unknown; components: Components }) {
+  if (!values || typeof values !== 'object') return null;
+  return <ul>{Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
+    let display = value == null || value === '' ? 'Não informado' : String(value);
+    if (key === 'vehicleComponentId') display = components.find(item => item.component.vehicleComponentId === value)?.definition.displayName ?? 'Componente indisponível';
+    if (key === 'type' || key === 'baselinePrecision') display = label(display);
+    return <li key={key}>{label(key)}: {display}</li>;
+  })}</ul>;
+}
+
+export function CorrectionHistory({ audits, components }: { audits: Audit[]; components: Components }) {
+  return <><h3>Histórico de correções</h3>{audits.length === 0 ? <p>Nenhuma correção registrada.</p> : <ul>{audits.map(audit => <li key={audit.auditId}>
+    <p>{audit.correctedAt} · {label(audit.entityType)} · revisão {audit.priorRevision} → {audit.newRevision}</p>
+    <p>Motivo: {audit.reason}</p><p>Antes:</p><AuditValues values={audit.priorValues} components={components} />
+    <p>Depois:</p><AuditValues values={audit.newValues} components={components} />
+  </li>)}</ul>}</>;
+}
+
+const fieldLabels: Record<Field, string> = { readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos (vazio para não informado)', notes: 'Observações', evidenceReference: 'Referência do comprovante', vehicleComponentId: 'Componente', type: 'Tipo de ação', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
+
+export function CorrectionEditor({ editing, setEditing, components, reason, setReason, busy, onSubmit }: { editing: Editor; setEditing: (value: Editor | null) => void; components: Components; reason: string; setReason: (value: string) => void; busy: boolean; onSubmit: (event: FormEvent) => void }) {
+  function update(key: Field, value: string) {
+    setEditing({ ...editing, values: { ...editing.values, [key]: value } });
+  }
+  function field(key: Field, value: string) {
+    if (key === 'vehicleComponentId') {
+      return <select value={value} onChange={e => update(key, e.target.value)}>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select>;
+    }
+    if (key === 'type' || key === 'baselinePrecision') {
+      const options = key === 'type' ? ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAIR', 'LUBRICATION'] : ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
+      return <select value={value} onChange={e => update(key, e.target.value)}>{options.map(option => <option key={option} value={option}>{label(option)}</option>)}</select>;
+    }
+    return <input value={value} type={key.endsWith('Date') ? 'date' : 'text'} required={['readingDate', 'serviceDate', 'km'].includes(key)} onChange={e => update(key, e.target.value)} />;
+  }
+  return <form onSubmit={onSubmit}><h3>Corrigir registro</h3>
+    {(Object.entries(editing.values) as [Field, string][]).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => <label key={key}>{fieldLabels[key]}{field(key, value)}</label>)}
+    <label>Motivo da correção<input required value={reason} onChange={e => setReason(e.target.value)} /></label>
+    <button disabled={busy}>Salvar correção</button><button type="button" disabled={busy} onClick={() => setEditing(null)}>Cancelar</button>
+  </form>;
+}

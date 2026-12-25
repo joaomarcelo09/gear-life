@@ -12,7 +12,7 @@ afterEach(cleanup);
   const makeVehicle = (vehicleId: string, nickname: string) => ({ vehicle: { vehicleId, nickname, templateId: 'fictional', templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } });
 
 import {act} from '@testing-library/react';
-function records(id:string){return {readings:[{readingId:id+"-read",vehicleId:id,readingDate:"2024-02-11",km:id==="v1"?54321:98765,createdAt:"2024-02-11T00:00:00Z",revision:0}],audits:[],actionRevisions:{}}}
+function records(id:string){return {readings:[{readingId:id+"-read",vehicleId:id,readingDate:"2024-02-11",km:id==="v1"?54321:98765,createdAt:"2024-02-11T00:00:00Z",revision:0}],audits:[],actions:[]}}
 function desktop(load:(id:string)=>any){
  invoke.mockImplementation((name:string,p:any)=>{
  const id=p.request.vehicleId;
@@ -42,3 +42,69 @@ test("slow first load cannot replace second vehicle",async()=>{
  expect(screen.queryByText(/98.?765/)).toBeTruthy();
 });
 
+
+test('action editor submits the revision paired with displayed action values', async () => {
+  const action = { actionId: 'a', eventId: 'e', vehicleComponentId: 'c', type: 'REPAIR', findings: 'new', baselinePrecision: 'EXACT', ruleId: null, ruleVersion: null };
+  desktop(() => Promise.resolve({ ...records('v1'), actions: [{ action, revision: 2 }] }));
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: [makeVehicle('v1', 'Primeiro')] });
+    if (name === 'correction_records') return Promise.resolve({ ...records('v1'), actions: [{ action, revision: 2 }] });
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Motor' } }] });
+    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: null, revision: 0 }, actions: [{ ...action, findings: 'old' }] }] });
+    if (name === 'correct_record') return Promise.reject({ code: 'REVISION_CONFLICT' });
+    return Promise.resolve({});
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Corrigir ação' }));
+  expect((screen.getByLabelText('Constatações') as HTMLInputElement).value).toBe('new');
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ expectedRevision: 2, replacementValues: expect.objectContaining({ findings: 'new' }) }) })));
+});
+
+test('audit renders free text literally, including inherited property names', async () => {
+  desktop(() => Promise.resolve({ ...records('v1'), audits: [{ auditId: 'audit', entityType: 'MAINTENANCE_EVENT', priorRevision: 0, newRevision: 1, priorValues: { notes: 'REPAIR' }, newValues: { notes: '__proto__' }, reason: 'teste', correctedAt: '2024-01-01' }] }));
+  fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
+  expect(await screen.findByText('Observações: REPAIR')).toBeTruthy();
+  expect(screen.getByText('Observações: __proto__')).toBeTruthy();
+});
+
+test('blank mileage is rejected and a committed correction is closed when refresh fails', async () => {
+  let garageCalls = 0;
+  desktop(() => Promise.resolve(records('v1')));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_vehicles' && ++garageCalls > 1) return Promise.reject({ code: 'STORAGE_ERROR' });
+    return original(name, p);
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: /^Corrigir$/i }));
+  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '   ' } });
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  expect(screen.getByRole('alert').textContent).toContain('Informe números inteiros válidos');
+  expect(invoke.mock.calls.filter(([name]) => name === 'correct_record')).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: ' 123 ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Correção salva, mas não foi possível atualizar a garagem'));
+  expect(screen.queryByRole('button', { name: 'Salvar correção' })).toBeNull();
+  expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ replacementValues: expect.objectContaining({ km: 123 }) }) }));
+});
+
+test('whitespace optional cost is submitted as null', async () => {
+  desktop(() => Promise.resolve(records('v1')));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: 0, notes: null, evidenceReference: null, revision: 0 }, actions: [] }] });
+    if (name === 'correct_record') return Promise.reject({ code: 'REVISION_CONFLICT' });
+    return original(name, p);
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Corrigir manutenção' }));
+  fireEvent.change(screen.getByLabelText(/Custo em centavos/), { target: { value: '  ' } });
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ replacementValues: expect.objectContaining({ costCents: null }) }) })));
+});
