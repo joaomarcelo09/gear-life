@@ -117,6 +117,24 @@ fn calculate(
     match project_maintenance(&value) {
         Ok(result) => Ok(result.projection),
         Err(_) => {
+            let mut history = value.clone();
+            if let Some(rule) = &mut history.rule {
+                if rule.strategy == Strategy::OfficialInterval {
+                    rule.strategy = Strategy::Inspection;
+                }
+                rule.interval_km = None;
+                rule.interval_months = None;
+            }
+            history.source = None;
+            history.user_reference = None;
+            if let Ok(result) = project_maintenance(&history) {
+                let mut projection = result.projection;
+                projection.strategy = Strategy::Unknown;
+                projection.schedule_state = ScheduleState::Unknown;
+                projection.evidence_class = EvidenceClass::Unknown;
+                projection.reference = None;
+                return Ok(projection);
+            }
             value.rule = None;
             value.source = None;
             value.user_reference = None;

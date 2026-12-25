@@ -223,6 +223,60 @@ fn unsupported_numerical_evidence_does_not_hide_other_components() {
 }
 
 #[test]
+fn unsupported_numerical_evidence_preserves_configured_resets() {
+    for (action, action_type) in [
+        ("REPLACEMENT", ActionType::Replacement),
+        ("FLUID_CHANGE", ActionType::FluidChange),
+    ] {
+        let mut catalog = catalog();
+        let mut rule = catalog["rules"][0].clone();
+        rule["ruleId"] = json!("unsupported");
+        rule["componentDefinitionId"] = json!("second-component");
+        rule["sourceId"] = Value::Null;
+        rule["reviewStatus"] = json!("DRAFT");
+        rule["resetActions"] = json!([action]);
+        catalog["rules"].as_array_mut().unwrap().push(rule);
+        let mut repository = Repository::open_in_memory().unwrap();
+        repository.import_catalog(&catalog.to_string()).unwrap();
+        let (vehicle, components) = create(&mut repository, "NORMAL");
+        let component = &components[0];
+        repository.declare_baseline(&request(json!({"vehicleComponentId":component,"purpose":"INSTALLATION","date":"2024-02-02","km":500,"precision":"APPROXIMATE"}))).unwrap();
+        repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":1200,"actions":[{"vehicleComponentId":component,"type":action,"baselinePrecision":"EXACT"}]}))).unwrap();
+        repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-04-01","kilometres":1400,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}))).unwrap();
+        repository
+            .record_odometer(&request(
+                json!({"vehicleId":vehicle,"readingDate":"2024-05-01","kilometres":4000}),
+            ))
+            .unwrap();
+        let single = repository
+            .component_projection(component, &date("2024-05-01"))
+            .unwrap();
+        let bulk = repository
+            .vehicle_projections(&vehicle, &date("2024-05-01"))
+            .unwrap();
+        assert_eq!(
+            bulk.projections
+                .iter()
+                .find(|p| p.vehicle_component_id.0 == *component)
+                .unwrap(),
+            &single
+        );
+        assert_eq!(single.tracking_state, TrackingState::Tracked);
+        assert_eq!(single.schedule_state, ScheduleState::Unknown);
+        assert_eq!(single.evidence_class, EvidenceClass::Unknown);
+        let baseline = single.schedule_baseline.unwrap();
+        assert_eq!(baseline.precision, BaselinePrecision::Exact);
+        assert_eq!(baseline.km.unwrap().get(), 1200);
+        assert_eq!(baseline.action.unwrap().action.r#type, action_type);
+        assert_eq!(single.latest_inspection.unwrap().km.get(), 1400);
+        assert!(single.progress.is_none());
+        assert!(single.distance_remaining_km.is_none());
+        assert!(single.days_remaining.is_none());
+        assert!(single.due_date.is_none());
+    }
+}
+
+#[test]
 fn reset_metadata_survives_later_inspection() {
     let mut repository = Repository::open_in_memory().unwrap();
     repository.import_catalog(&catalog().to_string()).unwrap();
