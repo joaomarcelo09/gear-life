@@ -53,6 +53,7 @@ export function ProjectionDetails({ projection: p }: { projection: Projection })
     <p>Leitura: {value(p.latestReading?.km, 'km')} · Data: {p.latestReading?.readingDate ?? 'Desconhecida'}{p.mileageIsStale ? ' · Quilometragem desatualizada' : ''}</p>
     {p.partialCoverage && <p>Dados parciais: nem todas as dimensões da referência estão disponíveis.</p>}
     <p>Última referência efetiva: {baseline?.date ?? 'Data desconhecida'} · {value(baseline?.km, 'km')} · Precisão: {baseline ? ({ EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida' }[baseline.precision]) : 'Desconhecida'}{baselineOrigin(baseline)}</p>
+    {p.coolantHistory && <p>Última troca completa: {p.coolantHistory.fullChange?.date ?? 'Data desconhecida'} · {value(p.coolantHistory.fullChange?.km, 'km')} · Precisão: {p.coolantHistory.fullChange ? ({ EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida' }[p.coolantHistory.fullChange.precision]) : 'Desconhecida'} · Tempo decorrido: {value(p.coolantHistory.elapsedDays, 'dias')} · Distância percorrida: {value(p.coolantHistory.elapsedKm, 'km')}</p>}
     <p>Última inspeção: {inspection ? `${inspection.serviceDate} · ${value(inspection.km, 'km')} · Constatações: ${inspection.action.findings || 'Não informadas'}` : 'Não registrada'}</p>
     <details><summary>Fonte e condições</summary>
       {p.userReference && p.reference && <p>Referência técnica substituída pela vida útil declarada: {value(p.reference.intervalKm, 'km')} · {value(p.reference.intervalMonths, 'meses')} · versão da regra {p.reference.version}</p>}
@@ -72,7 +73,7 @@ function BaselineForm({ p, baseline, reload, drafts, updateDrafts, onFailure }: 
   const draft = drafts.current[draftKey];
   const [date, setDate] = useState(draft?.date ?? baseline?.date ?? '');
   const [km, setKm] = useState(draft?.km ?? (baseline?.km == null ? '' : String(baseline.km)));
-  const [purpose, setPurpose] = useState<'SERVICE' | 'INSTALLATION'>((draft?.purpose as 'SERVICE' | 'INSTALLATION' | undefined) ?? baseline?.purpose ?? (p.strategy === 'THEORETICAL_LIFESPAN' ? 'INSTALLATION' : 'SERVICE'));
+  const [purpose, setPurpose] = useState<'SERVICE' | 'INSTALLATION' | 'COOLANT_FULL_CHANGE'>((draft?.purpose as 'SERVICE' | 'INSTALLATION' | 'COOLANT_FULL_CHANGE' | undefined) ?? baseline?.purpose ?? (p.strategy === 'THEORETICAL_LIFESPAN' ? 'INSTALLATION' : 'SERVICE'));
   const [reason, setReason] = useState(draft?.reason ?? '');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,7 +92,7 @@ function BaselineForm({ p, baseline, reload, drafts, updateDrafts, onFailure }: 
     finally { setBusy(false); }
   }
   return <form onSubmit={save} onChangeCapture={event => { const form = event.currentTarget; drafts.current[draftKey] = { date: (form.elements.namedItem('date') as HTMLInputElement).value, km: (form.elements.namedItem('km') as HTMLInputElement).value, purpose: (form.elements.namedItem('purpose') as HTMLSelectElement).value, reason: (form.elements.namedItem('reason') as HTMLInputElement | null)?.value ?? '' }; updateDrafts(); }}><fieldset disabled={busy}><legend>{baseline ? `Declaração ${baseline.createdAt} · revisão ${baseline.revision}` : 'Referência aproximada'}</legend>
-    <label>Finalidade<select name="purpose" value={purpose} onChange={e => setPurpose(e.target.value as typeof purpose)}><option value="SERVICE">Serviço</option><option value="INSTALLATION">Instalação</option></select></label>
+    <label>Finalidade<select name="purpose" value={purpose} onChange={e => setPurpose(e.target.value as typeof purpose)}><option value="SERVICE">Serviço</option><option value="INSTALLATION">Instalação</option>{p.coolantHistory && <option value="COOLANT_FULL_CHANGE">Troca completa do líquido</option>}</select></label>
     <label>Data aproximada<input name="date" type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
     <label>Quilometragem aproximada<input name="km" type="number" min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label>
     {baseline && <label>Motivo da correção da referência<input name="reason" required value={reason} onChange={e => setReason(e.target.value)} /></label>}

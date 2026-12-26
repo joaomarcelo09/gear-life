@@ -85,8 +85,14 @@ impl Repository {
         let mut actions = Vec::new();
         let mut affected = Vec::new();
         for input in &request.actions {
+            input
+                .validate_fluid()
+                .map_err(|_| StorageError::InvalidAction)?;
             let component: Option<(i64, String, String)> = transaction.query_row("SELECT v.snapshot_id, c.definition_id, v.usage_profile FROM vehicle_components c JOIN vehicles v ON v.id=c.vehicle_id AND v.snapshot_id=c.snapshot_id WHERE c.id=?1 AND v.id=?2", params![input.vehicle_component_id.0, request.vehicle_id.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
             let (snapshot, definition, profile) = component.ok_or(StorageError::InvalidAction)?;
+            if input.fluid_details.is_some() && definition != "synthetic-uno-coolant" {
+                return Err(StorageError::InvalidAction);
+            }
             let data: Option<String> = transaction.query_row("SELECT data FROM catalog_rules WHERE snapshot_id=?1 AND component_id=?2 AND json_extract(data, '$.usageProfile')=?3", params![snapshot, definition, profile], |row| row.get(0)).optional()?;
             let rule: Option<ReferenceRule> = data
                 .map(|data| {
@@ -103,7 +109,7 @@ impl Repository {
             }
             let action_id = id(&transaction)?;
             let action: MaintenanceAction = parse(
-                json!({"actionId":action_id,"eventId":event_id,"vehicleComponentId":input.vehicle_component_id,"type":input.r#type,"findings":input.findings,"baselinePrecision":input.baseline_precision.unwrap_or(BaselinePrecision::Unknown),"ruleId":rule.as_ref().map(|r| &r.rule_id),"ruleVersion":rule.as_ref().map(|r| r.version)}),
+                json!({"actionId":action_id,"eventId":event_id,"vehicleComponentId":input.vehicle_component_id,"type":input.r#type,"findings":input.findings,"baselinePrecision":input.baseline_precision.unwrap_or(BaselinePrecision::Unknown),"ruleId":rule.as_ref().map(|r| &r.rule_id),"ruleVersion":rule.as_ref().map(|r| r.version),"fluidDetails":input.fluid_details}),
             )?;
             let action_type = serde_json::to_value(input.r#type)
                 .map_err(|e| StorageError::Catalog(e.to_string()))?;

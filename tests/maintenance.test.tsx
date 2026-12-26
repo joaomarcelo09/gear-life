@@ -83,3 +83,80 @@ test('unfiltered history retains events without actions and formats zero cost', 
   fireEvent.change(screen.getByLabelText('Filtrar componente'), { target: { value: 'one' } });
   expect(screen.getByText('0 visíveis')).toBeTruthy();
 });
+
+const coolantComponents = [{ ...components[0], component: { ...components[0].component, componentDefinitionId: 'synthetic-uno-coolant' }, definition: { ...components[0].definition, componentDefinitionId: 'synthetic-uno-coolant' } }, components[1]];
+
+test('records a structured full change and retains its draft after a failed save', async () => {
+  const save = vi.spyOn(commands, 'recordMaintenance').mockRejectedValueOnce({ code: 'CHRONOLOGY_CONFLICT' }).mockResolvedValueOnce({} as Contracts['record_maintenance'][1]);
+  render(<MaintenanceEntry vehicleId="v" components={coolantComponents} busy={false} setBusy={() => {}} onSaved={async () => {}} />);
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  fireEvent.change(screen.getByLabelText('Tipo da ação'), { target: { value: 'FLUID_CHANGE' } });
+  fireEvent.change(screen.getByLabelText('Conteúdo informado'), { target: { value: 'COOLANT_WATER_MIXTURE' } });
+  fireEvent.change(screen.getByLabelText('Nome do produto (opcional)'), { target: { value: 'Produto A' } });
+  fireEvent.change(screen.getByLabelText('Forma do produto'), { target: { value: 'CONCENTRATE' } });
+  fireEvent.change(screen.getByLabelText('Concentração informada (%)'), { target: { value: '40,5' } });
+  fireEvent.change(screen.getByLabelText('Base da concentração'), { target: { value: 'PRODUCT' } });
+  fireEvent.change(screen.getByLabelText('Água ou diluente'), { target: { value: 'DEMINERALIZED' } });
+  fireEvent.change(screen.getByLabelText('Observações do líquido'), { target: { value: 'Relatado' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('contradizem');
+  expect((screen.getByLabelText('Nome do produto (opcional)') as HTMLInputElement).value).toBe('Produto A');
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ actions: [expect.objectContaining({ type: 'FLUID_CHANGE', fluidDetails: expect.objectContaining({ operation: 'FULL_CHANGE', contents: 'COOLANT_WATER_MIXTURE', product: 'Produto A', productForm: 'CONCENTRATE', concentrationPercent: 40.5, concentrationBasis: 'PRODUCT', waterType: 'DEMINERALIZED', observations: 'Relatado' }) })] }));
+});
+
+test('records water added and an unknown observed fill as separate operations', async () => {
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Contracts['record_maintenance'][1]);
+  render(<MaintenanceEntry vehicleId="v" components={coolantComponents} busy={false} setBusy={() => {}} onSaved={async () => {}} />);
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  fireEvent.change(screen.getByLabelText('Tipo da ação'), { target: { value: 'FLUID_TOP_UP' } });
+  fireEvent.change(screen.getByLabelText('Conteúdo adicionado'), { target: { value: 'WATER_ONLY' } });
+  fireEvent.change(screen.getByLabelText('Água ou diluente'), { target: { value: 'TAP' } });
+  expect(screen.queryByLabelText('Nome do produto (opcional)')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Adicionar ação' }));
+  fireEvent.change(screen.getAllByLabelText('Componente da ação')[1], { target: { value: 'one' } });
+  fireEvent.change(screen.getAllByLabelText('Tipo da ação')[1], { target: { value: 'FLUID_EXISTING_FILL' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0].actions).toEqual([expect.objectContaining({ fluidDetails: expect.objectContaining({ operation: 'TOP_UP', contents: 'WATER_ONLY', productForm: 'NOT_APPLICABLE', waterType: 'TAP', concentrationPercent: null }) }), expect.objectContaining({ fluidDetails: expect.objectContaining({ operation: 'EXISTING_FILL', contents: 'UNKNOWN', concentrationPercent: null, concentrationBasis: null }) })]);
+});
+
+test('validates concentration and preserves generic fluid change behavior', async () => {
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Contracts['record_maintenance'][1]);
+  render(<MaintenanceEntry vehicleId="v" components={coolantComponents} busy={false} setBusy={() => {}} onSaved={async () => {}} />);
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  fireEvent.change(screen.getByLabelText('Tipo da ação'), { target: { value: 'FLUID_CHANGE' } });
+  fireEvent.change(screen.getByLabelText('Concentração informada (%)'), { target: { value: '101' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect(screen.getByRole('alert').textContent).toContain('entre 0 e 100');
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'two' } });
+  expect(screen.queryByLabelText('Conteúdo informado')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0].actions[0]).not.toHaveProperty('fluidDetails');
+});
+
+test('shows structured coolant details in audit values', async () => {
+  const { CorrectionHistory } = await import('../src/CorrectionDetails');
+  const details = { operation: 'TOP_UP', contents: 'WATER_ONLY', product: null, productForm: 'NOT_APPLICABLE', concentrationPercent: null, concentrationBasis: null, waterType: 'TAP', waterDetails: null, observations: 'Adição', amount: null, amountUnit: null, evidenceReference: null, source: null, confidence: null };
+  render(<CorrectionHistory components={components} audits={[{ auditId: 'a', entityType: 'MAINTENANCE_ACTION', entityId: 'x', priorRevision: 1, newRevision: 2, priorValues: { fluidDetails: details }, newValues: { fluidDetails: { ...details, waterType: 'DEMINERALIZED' } }, reason: 'Correção', correctedAt: '2024-01-01' }]} />);
+  expect(screen.getByText(/Água de torneira/)).toBeTruthy();
+  expect(screen.getByText(/Água desmineralizada/)).toBeTruthy();
+  expect(screen.getAllByText(/Concentração: Não informada/)).toHaveLength(2);
+});
+
+test('filters coolant additions separately from complete changes', () => {
+  const event = (id: string, type: 'FLUID_CHANGE' | 'FLUID_TOP_UP') => ({ event: { eventId: id, vehicleId: 'v', serviceDate: '2024-01-01', km: 1, costCents: null, notes: null, evidenceReference: null, createdAt: '', revision: 1 }, actions: [{ actionId: id, eventId: id, vehicleComponentId: 'one', type, findings: null, baselinePrecision: 'UNKNOWN' as const, ruleId: null, ruleVersion: null }] });
+  render(<HistoryFilters components={coolantComponents} history={[event('troca', 'FLUID_CHANGE'), event('complemento', 'FLUID_TOP_UP')]}>{entries => <ul>{entries.map(item => <li key={item.event.eventId}>{item.event.eventId}</li>)}</ul>}</HistoryFilters>);
+  fireEvent.change(screen.getByLabelText('Filtrar tipo'), { target: { value: 'FLUID_TOP_UP' } });
+  expect(within(screen.getByRole('list')).getByText('complemento')).toBeTruthy();
+  expect(within(screen.getByRole('list')).queryByText('troca')).toBeNull();
+});

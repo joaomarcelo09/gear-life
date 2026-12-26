@@ -1,4 +1,6 @@
 pub mod catalog;
+pub mod fluid;
+pub use fluid::*;
 pub mod model;
 
 use chrono::{DateTime, NaiveDate};
@@ -218,6 +220,8 @@ macro_rules! enumeration {
 enumeration!(ActionType {
     Replacement,
     FluidChange,
+    FluidTopUp,
+    FluidExistingFill,
     Inspection,
     Repair,
     Lubrication
@@ -264,7 +268,8 @@ enumeration!(BaselinePrecision {
 });
 enumeration!(BaselinePurpose {
     Installation,
-    Service
+    Service,
+    CoolantFullChange
 });
 enumeration!(BaselineOrigin {
     UserDeclaration,
@@ -280,10 +285,10 @@ enumeration!(EntityType {
 });
 
 macro_rules! model {
-    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+    ($name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(rename_all = "camelCase")]
-        pub struct $name { $(pub $field: $ty),* }
+        pub struct $name { $($(#[$attr])* pub $field: $ty),* }
     };
 }
 model!(VehicleTemplate { template_id: TemplateId, version: Version, make: String, model: String, model_year: u16, engine: String, body: String, market: String, variant: String, asset_id: Option<AssetId>, review_status: ReviewStatus });
@@ -306,7 +311,20 @@ model!(OdometerReading {
     revision: Revision
 });
 model!(MaintenanceEvent { event_id: EventId, vehicle_id: VehicleId, service_date: CivilDate, km: Kilometres, cost_cents: Option<BrlCents>, notes: Option<String>, evidence_reference: Option<String>, created_at: Timestamp, revision: Revision });
-model!(MaintenanceAction { action_id: ActionId, event_id: EventId, vehicle_component_id: VehicleComponentId, r#type: ActionType, findings: Option<String>, baseline_precision: BaselinePrecision, rule_id: Option<RuleId>, rule_version: Option<Version> });
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceAction {
+    pub action_id: ActionId,
+    pub event_id: EventId,
+    pub vehicle_component_id: VehicleComponentId,
+    pub r#type: ActionType,
+    pub findings: Option<String>,
+    pub baseline_precision: BaselinePrecision,
+    pub rule_id: Option<RuleId>,
+    pub rule_version: Option<Version>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fluid_details: Option<FluidDetails>,
+}
 model!(BaselineDeclaration { baseline_id: BaselineId, vehicle_component_id: VehicleComponentId, purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision, origin: BaselineOrigin, created_at: Timestamp, revision: Revision });
 model!(UserReference {
     reference_id: ReferenceId,
@@ -353,7 +371,7 @@ model!(ProjectionService {
     service_date: CivilDate,
     km: Kilometres
 });
-model!(Projection { vehicle_component_id: VehicleComponentId, as_of_date: CivilDate, tracking_state: TrackingState, schedule_state: ScheduleState, strategy: Strategy, baseline: Option<BaselineDeclaration>, schedule_baseline: Option<EffectiveBaseline>, evidence_class: EvidenceClass, mileage_is_stale: bool, reference: Option<ReferenceRule>, user_reference: Option<UserReference>, source: Option<Source>, latest_reading: Option<OdometerReading>, latest_service: Option<ProjectionService>, latest_inspection: Option<ProjectionService>, progress: Option<f64>, distance_remaining_km: Option<SignedKilometres>, days_remaining: Option<i64>, due_date: Option<CivilDate>, partial_coverage: bool });
+model!(Projection { vehicle_component_id: VehicleComponentId, as_of_date: CivilDate, tracking_state: TrackingState, schedule_state: ScheduleState, strategy: Strategy, baseline: Option<BaselineDeclaration>, schedule_baseline: Option<EffectiveBaseline>, evidence_class: EvidenceClass, mileage_is_stale: bool, reference: Option<ReferenceRule>, user_reference: Option<UserReference>, source: Option<Source>, latest_reading: Option<OdometerReading>, latest_service: Option<ProjectionService>, latest_inspection: Option<ProjectionService>, progress: Option<f64>, distance_remaining_km: Option<SignedKilometres>, days_remaining: Option<i64>, due_date: Option<CivilDate>, partial_coverage: bool, #[serde(default, skip_serializing_if = "Option::is_none")] coolant_history: Option<CoolantHistory> });
 model!(HistoryEntry { event: MaintenanceEvent, actions: Vec<MaintenanceAction> });
 model!(HistoryTotals {
     event_count: u64,
@@ -414,6 +432,8 @@ pub struct MaintenanceActionInput {
     pub r#type: ActionType,
     pub findings: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fluid_details: Option<FluidDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_precision: Option<BaselinePrecision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<RuleId>,
@@ -441,7 +461,18 @@ replacement_model!(OdometerReadingReplacement {
     km: Kilometres
 });
 replacement_model!(MaintenanceEventReplacement { service_date: CivilDate, km: Kilometres, cost_cents: Option<BrlCents>, notes: Option<String>, evidence_reference: Option<String> });
-replacement_model!(MaintenanceActionReplacement { vehicle_component_id: VehicleComponentId, r#type: ActionType, findings: Option<String>, baseline_precision: BaselinePrecision, rule_id: Option<RuleId>, rule_version: Option<Version> });
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MaintenanceActionReplacement {
+    pub vehicle_component_id: VehicleComponentId,
+    pub r#type: ActionType,
+    pub findings: Option<String>,
+    pub baseline_precision: BaselinePrecision,
+    pub rule_id: Option<RuleId>,
+    pub rule_version: Option<Version>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fluid_details: Option<Box<FluidDetails>>,
+}
 replacement_model!(BaselineDeclarationReplacement { purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision, origin: BaselineOrigin });
 replacement_model!(UserReferenceReplacement {
     lifespan_km: IntervalKm
@@ -501,8 +532,35 @@ impl RecordMaintenanceRequest {
         }
         for action in &self.actions {
             required(&action.vehicle_component_id.0, "actions.vehicleComponentId")?;
+            action.validate_fluid()?;
         }
         Ok(())
+    }
+}
+impl MaintenanceActionInput {
+    pub fn validate_fluid(&self) -> DomainResult<()> {
+        let operation = match self.r#type {
+            ActionType::FluidChange => Some(FluidOperation::FullChange),
+            ActionType::FluidTopUp => Some(FluidOperation::TopUp),
+            ActionType::FluidExistingFill => Some(FluidOperation::ExistingFill),
+            _ => None,
+        };
+        match (&self.fluid_details, operation) {
+            (Some(details), Some(expected)) if details.operation == expected => details.validate(),
+            (None, _)
+                if !matches!(
+                    self.r#type,
+                    ActionType::FluidTopUp | ActionType::FluidExistingFill
+                ) =>
+            {
+                Ok(())
+            }
+            _ => Err(error(
+                ErrorCode::InvalidValue,
+                "actions.fluidDetails",
+                "Invalid fluid operation",
+            )),
+        }
     }
 }
 impl BaselineDeclaration {
