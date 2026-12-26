@@ -2,12 +2,28 @@ import { expect, test } from 'vitest';
 import { Box3, Raycaster, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import modelData from '../assets/models/uno-2003/uno-2003.glb?url&inline';
+import { resolveModel } from '../src/modelRegistry';
+import type { VehicleSummary } from '../src/commands';
 
 async function loadModel() {
   const binary = atob(modelData.slice(modelData.indexOf(',') + 1));
   const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
   return (await new GLTFLoader().parseAsync(bytes.buffer, '')).scene;
 }
+
+test('registered Uno bundle covers every exported root without a different fallback', async () => {
+  const vehicle = { vehicle: { templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 1 }, template: { templateId: 'synthetic-uno-mille-fire-2003', version: 1, assetId: 'illustrative-uno-mille-fire-2003' } } as VehicleSummary;
+  const descriptor = resolveModel(vehicle)!;
+  const scene = await loadModel();
+  expect(descriptor.assemblies).toBeNull();
+  expect(descriptor.model!.url).toContain('uno-2003');
+  expect(descriptor.model!.contextNodes).toContain('rear_roof_bridge');
+  expect(descriptor.model!.contextNodes).toContain('rear_window_sill');
+  const registered = [...descriptor.model!.contextNodes, ...descriptor.model!.manifest.mappings.map(mapping => mapping.node)];
+  expect(new Set(registered).size).toBe(registered.length);
+  expect(registered.sort()).toEqual(scene.children.map(node => node.name).sort());
+  expect(resolveModel({ ...vehicle, template: { ...vehicle.template, assetId: 'fictional-hatchback' } })).toBeNull();
+});
 
 test('exterior parts are unique root objects with finite transforms and geometry', async () => {
   const scene = await loadModel();

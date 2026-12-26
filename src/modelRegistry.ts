@@ -1,5 +1,8 @@
 import modelUrl from '../assets/models/hatchback.glb?url';
 import manifest from '../assets/models/hatchback.manifest.json';
+import unoUrl from '../assets/models/uno-2003/uno-2003.glb?url';
+import unoManifest from '../assets/models/uno-2003/uno-2003.manifest.json';
+import unoContextNodes from '../assets/models/uno-2003/context-nodes.json';
 import type { VehicleSummary } from './commands';
 import { assemblies, hatchbackAssemblies, type Assembly } from './vehicleScene';
 
@@ -10,6 +13,7 @@ export type ModelDescriptor = { templateId: string; version: number; assetId: st
 export const modelRegistry: ModelDescriptor[] = [
   { templateId: 'synthetic-fictional-template', version: 4, assetId: null, assemblies },
   { templateId: 'synthetic-fictional-template', version: 5, assetId: 'fictional-hatchback', assemblies: hatchbackAssemblies, model: { url: modelUrl, manifest, contextNodes: ['body_shell'] } },
+  { templateId: 'synthetic-uno-mille-fire-2003', version: 1, assetId: 'illustrative-uno-mille-fire-2003', assemblies: null, model: { url: unoUrl, manifest: unoManifest, contextNodes: unoContextNodes } },
 ];
 
 export function resolveModel(vehicle: VehicleSummary, registry: ModelDescriptor[] = modelRegistry) {

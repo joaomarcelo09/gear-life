@@ -80,7 +80,7 @@ summary:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
 .workspace-heading { flex-wrap: wrap; }
 .workspace-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .workspace-heading button { max-width: 100%; }
-.workspace-grid { grid-template-columns: minmax(170px, .8fr) minmax(300px, 1.8fr) minmax(220px, 1fr); }
+.workspace-grid { grid-template-columns: minmax(300px, 1.8fr) minmax(170px, .8fr) minmax(220px, 1fr); }
 .vehicle-canvas { height: clamp(290px, 40vh, 480px); }
 .projection-details.schedule-due progress, .projection-details.schedule-overdue progress { accent-color: #e55a50; }
 .projection-details.schedule-due_soon progress, .projection-details.schedule-inspection_required progress { accent-color: #e6ad45; }

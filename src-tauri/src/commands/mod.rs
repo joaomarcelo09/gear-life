@@ -747,19 +747,25 @@ mod tests {
         let path = directory.path().join("demo.sqlite3");
         for _ in 0..2 {
             let database = Database::with_demo(Some(path.clone()), true);
-            database.with_repository(|repository| {
-                let templates = repository.garage_templates(true).unwrap();
-                assert_eq!(templates.len(), 2);
-                assert!(templates.iter().any(|template| template.template_id.0 == "synthetic-uno-mille-fire-2003"));
-                assert!(repository.garage_templates(false).unwrap().is_empty());
-                Ok(())
-            }).unwrap();
+            database
+                .with_repository(|repository| {
+                    let templates = repository.garage_templates(true).unwrap();
+                    assert_eq!(templates.len(), 2);
+                    assert!(templates
+                        .iter()
+                        .any(|template| template.template_id.0 == "synthetic-uno-mille-fire-2003"));
+                    assert!(repository.garage_templates(false).unwrap().is_empty());
+                    Ok(())
+                })
+                .unwrap();
         }
         let production = Database::new(Some(directory.path().join("production.sqlite3")));
-        production.with_repository(|repository| {
-            assert!(repository.garage_templates(false).unwrap().is_empty());
-            Ok(())
-        }).unwrap();
+        production
+            .with_repository(|repository| {
+                assert!(repository.garage_templates(false).unwrap().is_empty());
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
