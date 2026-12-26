@@ -1,0 +1,630 @@
+{
+  "schemaVersion": 1,
+  "catalogId": "synthetic",
+  "provenance": "SYNTHETIC",
+  "version": 6,
+  "templates": [
+    {
+      "template": {
+        "templateId": "synthetic-fictional-template",
+        "version": 5,
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Motor fictício",
+        "body": "Hatch compacto",
+        "market": "Demonstração",
+        "variant": "Ilustrativo",
+        "assetId": "fictional-hatchback",
+        "reviewStatus": "DRAFT"
+      },
+      "sourceIds": []
+    },
+    {
+      "template": {
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "version": 1,
+        "make": "Fiat",
+        "model": "Uno",
+        "modelYear": 2003,
+        "engine": "Ilustrativo",
+        "body": "Ilustrativo",
+        "market": "Demonstração",
+        "variant": "Ilustrativo, sem aplicação verificada",
+        "assetId": "illustrative-uno-mille-fire-2003",
+        "reviewStatus": "DRAFT"
+      },
+      "sourceIds": []
+    }
+  ],
+  "components": [
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-component",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Motor",
+        "displayName": "Motor",
+        "position": "Dianteiro",
+        "meshIds": [
+          "engine"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-component-two",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Motor",
+        "displayName": "Filtro de óleo",
+        "position": "Dianteiro",
+        "meshIds": [
+          "oil_filter"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-interval",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Motor",
+        "displayName": "Óleo do motor",
+        "position": "Dianteiro",
+        "meshIds": [
+          "oil"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-inspection",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Freios",
+        "displayName": "Freios",
+        "position": "Dianteiro",
+        "meshIds": [
+          "brakes"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-wheel-fl",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Rodas",
+        "displayName": "Roda",
+        "position": "Dianteira esquerda",
+        "meshIds": [
+          "wheel_fl"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-wheel-fr",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Rodas",
+        "displayName": "Roda",
+        "position": "Dianteira direita",
+        "meshIds": [
+          "wheel_fr"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-wheel-rl",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Rodas",
+        "displayName": "Roda",
+        "position": "Traseira esquerda",
+        "meshIds": [
+          "wheel_rl"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-wheel-rr",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Rodas",
+        "displayName": "Roda",
+        "position": "Traseira direita",
+        "meshIds": [
+          "wheel_rr"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-battery",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Elétrica",
+        "displayName": "Bateria",
+        "position": "Dianteiro",
+        "meshIds": [
+          "battery"
+        ],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-unmapped",
+        "templateId": "synthetic-fictional-template",
+        "templateVersion": 5,
+        "parentId": null,
+        "system": "Interior",
+        "displayName": "Item sem representação",
+        "position": "Interior",
+        "meshIds": [],
+        "applicability": "Demonstração fictícia"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-uno-oil-filter",
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "templateVersion": 1,
+        "parentId": null,
+        "system": "Motor",
+        "displayName": "Filtro de óleo",
+        "position": null,
+        "meshIds": [],
+        "applicability": "Demonstração ilustrativa, sem aplicação veicular verificada"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-uno-battery",
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "templateVersion": 1,
+        "parentId": null,
+        "system": "Elétrica",
+        "displayName": "Bateria",
+        "position": null,
+        "meshIds": [],
+        "applicability": "Demonstração ilustrativa, sem aplicação veicular verificada"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-uno-air-filter-housing",
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "templateVersion": 1,
+        "parentId": null,
+        "system": "Admissão",
+        "displayName": "Caixa do filtro de ar",
+        "position": null,
+        "meshIds": [],
+        "applicability": "Demonstração ilustrativa, sem aplicação veicular verificada"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-uno-coolant-reservoir",
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "templateVersion": 1,
+        "parentId": null,
+        "system": "Arrefecimento",
+        "displayName": "Reservatório de arrefecimento",
+        "position": null,
+        "meshIds": [],
+        "applicability": "Demonstração ilustrativa, sem aplicação veicular verificada"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-uno-engine-oil",
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "templateVersion": 1,
+        "parentId": null,
+        "system": "Motor",
+        "displayName": "Óleo do motor",
+        "position": null,
+        "meshIds": [],
+        "applicability": "Demonstração ilustrativa, sem aplicação veicular verificada"
+      },
+      "sourceIds": []
+    },
+    {
+      "definition": {
+        "componentDefinitionId": "synthetic-uno-coolant",
+        "templateId": "synthetic-uno-mille-fire-2003",
+        "templateVersion": 1,
+        "parentId": null,
+        "system": "Arrefecimento",
+        "displayName": "Líquido de arrefecimento",
+        "position": null,
+        "meshIds": [],
+        "applicability": "Demonstração ilustrativa, sem aplicação veicular verificada"
+      },
+      "sourceIds": []
+    }
+  ],
+  "rules": [
+    {
+      "ruleId": "normal",
+      "version": 1,
+      "componentDefinitionId": "synthetic-component",
+      "strategy": "UNKNOWN",
+      "intervalKm": null,
+      "intervalMonths": null,
+      "resetActions": [],
+      "usageProfile": "NORMAL",
+      "sourceId": null,
+      "evidenceClass": "UNKNOWN",
+      "reviewStatus": "DRAFT",
+      "conditions": null
+    },
+    {
+      "ruleId": "severe",
+      "version": 1,
+      "componentDefinitionId": "synthetic-component",
+      "strategy": "UNKNOWN",
+      "intervalKm": null,
+      "intervalMonths": null,
+      "resetActions": [],
+      "usageProfile": "SEVERE",
+      "sourceId": null,
+      "evidenceClass": "UNKNOWN",
+      "reviewStatus": "DRAFT",
+      "conditions": null
+    },
+    {
+      "ruleId": "fictional-interval-normal",
+      "version": 2,
+      "componentDefinitionId": "synthetic-interval",
+      "strategy": "OFFICIAL_INTERVAL",
+      "intervalKm": 10000,
+      "intervalMonths": 12,
+      "resetActions": [
+        "REPLACEMENT",
+        "FLUID_CHANGE"
+      ],
+      "usageProfile": "NORMAL",
+      "sourceId": "fictional-interval-normal-v4",
+      "evidenceClass": "OFFICIAL",
+      "reviewStatus": "VERIFIED",
+      "conditions": "Condições fictícias de uso normal"
+    },
+    {
+      "ruleId": "fictional-interval-severe",
+      "version": 2,
+      "componentDefinitionId": "synthetic-interval",
+      "strategy": "OFFICIAL_INTERVAL",
+      "intervalKm": 5000,
+      "intervalMonths": 12,
+      "resetActions": [
+        "REPLACEMENT",
+        "FLUID_CHANGE"
+      ],
+      "usageProfile": "SEVERE",
+      "sourceId": "fictional-interval-severe-v4",
+      "evidenceClass": "OFFICIAL",
+      "reviewStatus": "VERIFIED",
+      "conditions": "Condições fictícias de uso severo"
+    },
+    {
+      "ruleId": "fictional-inspection-normal",
+      "version": 2,
+      "componentDefinitionId": "synthetic-inspection",
+      "strategy": "INSPECTION",
+      "intervalKm": 10000,
+      "intervalMonths": 12,
+      "resetActions": [
+        "INSPECTION"
+      ],
+      "usageProfile": "NORMAL",
+      "sourceId": "fictional-inspection-normal-v4",
+      "evidenceClass": "OFFICIAL",
+      "reviewStatus": "VERIFIED",
+      "conditions": "Condições fictícias de uso normal"
+    },
+    {
+      "ruleId": "fictional-inspection-severe",
+      "version": 2,
+      "componentDefinitionId": "synthetic-inspection",
+      "strategy": "INSPECTION",
+      "intervalKm": 5000,
+      "intervalMonths": 12,
+      "resetActions": [
+        "INSPECTION"
+      ],
+      "usageProfile": "SEVERE",
+      "sourceId": "fictional-inspection-severe-v4",
+      "evidenceClass": "OFFICIAL",
+      "reviewStatus": "VERIFIED",
+      "conditions": "Condições fictícias de uso severo"
+    }
+  ],
+  "sources": [
+    {
+      "source": {
+        "sourceId": "fictional-interval-normal",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso normal",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_SCHEDULE",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Example",
+        "body": "Example",
+        "market": "Example",
+        "variant": "Example"
+      },
+      "componentId": "synthetic-interval",
+      "usageProfile": "NORMAL",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-interval-severe",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso severo",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_SCHEDULE",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Example",
+        "body": "Example",
+        "market": "Example",
+        "variant": "Example"
+      },
+      "componentId": "synthetic-interval",
+      "usageProfile": "SEVERE",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-inspection-normal",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso normal",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_INSPECTION",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Example",
+        "body": "Example",
+        "market": "Example",
+        "variant": "Example"
+      },
+      "componentId": "synthetic-inspection",
+      "usageProfile": "NORMAL",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-inspection-severe",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso severo",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_INSPECTION",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Example",
+        "body": "Example",
+        "market": "Example",
+        "variant": "Example"
+      },
+      "componentId": "synthetic-inspection",
+      "usageProfile": "SEVERE",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-interval-normal-v4",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso normal",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_SCHEDULE",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Motor fictício",
+        "body": "Hatch compacto",
+        "market": "Demonstração",
+        "variant": "Ilustrativo"
+      },
+      "componentId": "synthetic-interval",
+      "usageProfile": "NORMAL",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-interval-severe-v4",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso severo",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_SCHEDULE",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Motor fictício",
+        "body": "Hatch compacto",
+        "market": "Demonstração",
+        "variant": "Ilustrativo"
+      },
+      "componentId": "synthetic-interval",
+      "usageProfile": "SEVERE",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-inspection-normal-v4",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso normal",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_INSPECTION",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Motor fictício",
+        "body": "Hatch compacto",
+        "market": "Demonstração",
+        "variant": "Ilustrativo"
+      },
+      "componentId": "synthetic-inspection",
+      "usageProfile": "NORMAL",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    },
+    {
+      "source": {
+        "sourceId": "fictional-inspection-severe-v4",
+        "title": "Fonte fictícia de demonstração",
+        "urlOrDocumentId": "Exemplo fictício",
+        "sectionOrPage": null,
+        "variant": null,
+        "conditions": "Condições fictícias de uso severo",
+        "retrievedOn": "2024-01-01",
+        "evidenceClass": "OFFICIAL",
+        "reviewStatus": "VERIFIED",
+        "notes": "Dados fictícios, sem aplicação veicular verificada."
+      },
+      "provenance": "SYNTHETIC",
+      "purpose": "OFFICIAL_INSPECTION",
+      "vehicle": {
+        "make": "Fictício",
+        "model": "Demonstração",
+        "modelYear": 2000,
+        "engine": "Motor fictício",
+        "body": "Hatch compacto",
+        "market": "Demonstração",
+        "variant": "Ilustrativo"
+      },
+      "componentId": "synthetic-inspection",
+      "usageProfile": "SEVERE",
+      "publisher": null,
+      "applicability": "Exemplo fictício",
+      "interpretation": "Exemplo fictício",
+      "limitations": "Sem aplicação veicular verificada"
+    }
+  ]
+}

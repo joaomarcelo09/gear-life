@@ -106,6 +106,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
   }
   return <section className="empty-state workspace" aria-label="Explorador de componentes">
     <div className="workspace-heading"><div><h2>Componentes de {vehicle.vehicle.nickname}</h2><p>Perfil: {formatProfile(vehicle.vehicle.usageProfile)} · Modelo versão {vehicle.vehicle.templateVersion}</p></div><button type="button" onClick={onClose}>Fechar explorador</button></div>
+    {vehicle.template?.templateId === 'synthetic-uno-mille-fire-2003' && <p>Uno ilustrativo: dados fictícios, sem aplicação veicular verificada ou intervalos de manutenção.</p>}
     {error && <p role="alert">{error} <button type="button" disabled={busy || refreshing} onClick={() => { (stale ? retrySaved() : load()).catch(() => {}); }}>Tentar novamente</button></p>}
     {stale && refreshing && !error && <p role="status">Atualizando dados...</p>}
     {stale && !refreshing && !error && <p role="alert">Não foi possível atualizar todos os dados. <button type="button" disabled={busy || refreshing} onClick={() => { retrySaved().catch(() => {}); }}>Tentar novamente</button></p>}

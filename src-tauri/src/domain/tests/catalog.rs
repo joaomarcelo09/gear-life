@@ -237,3 +237,31 @@ fn successor_cannot_remove_identities() {
         );
     }
 }
+
+#[test]
+fn uno_demo_is_an_immutable_successor_without_rules() {
+    let next = Catalog::parse(include_str!("../../../fixtures/demo-v6.json")).unwrap();
+    for previous in [
+        include_str!("../../../fixtures/demo.json"),
+        include_str!("../../../fixtures/demo-v2.json"),
+        include_str!("../../../fixtures/demo-v3.json"),
+        include_str!("../../../fixtures/demo-v4.json"),
+        include_str!("../../../fixtures/demo-v5.json"),
+    ] {
+        next.validate_successor(&Catalog::parse(previous).unwrap()).unwrap();
+    }
+    let uno = TemplateId("synthetic-uno-mille-fire-2003".into());
+    assert!(next.production_eligible(&uno).is_err());
+    let components: Vec<_> = next.components.iter().filter(|item| item.definition.template_id == uno).collect();
+    assert_eq!(components.len(), 6);
+    let template = next.templates.iter().find(|item| item.template.template_id == uno).unwrap();
+    assert_eq!(template.template.asset_id.as_ref().unwrap().0, "illustrative-uno-mille-fire-2003");
+    for id in ["synthetic-uno-oil-filter", "synthetic-uno-battery", "synthetic-uno-air-filter-housing", "synthetic-uno-coolant-reservoir", "synthetic-uno-engine-oil", "synthetic-uno-coolant"] {
+        assert!(components.iter().any(|item| item.definition.component_definition_id.0 == id));
+    }
+    for component in components {
+        assert!(component.definition.position.is_none());
+        assert!(component.definition.mesh_ids.is_empty());
+        assert!(!next.rules.iter().any(|rule| rule.component_definition_id == component.definition.component_definition_id));
+    }
+}
