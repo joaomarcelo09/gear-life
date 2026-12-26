@@ -197,3 +197,93 @@ fn failed_transaction_rolls_back() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[test]
+fn schema_seven_upgrade_preserves_vehicles_and_reopens() {
+    use gear_life_domain::CreateVehicleRequest;
+    use serde_json::json;
+
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("seven.sqlite");
+    let mut repository = Repository::open(&path).unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
+    let request: CreateVehicleRequest = serde_json::from_value(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"legacy","currentKm":100,"readingDate":"2024-01-01"})).unwrap();
+    let vehicle = repository
+        .create_vehicle(&request, true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    repository.connection().execute_batch("DROP TABLE tire_rotation_positions; DROP TABLE tire_rotations; DROP TABLE tire_current_assignments; DROP TABLE tire_initial_assignments; DROP TABLE tire_assignment_revisions; DROP INDEX vehicle_components_vehicle_id; PRAGMA user_version=7;").unwrap();
+    drop(repository);
+    for _ in 0..2 {
+        let repository = Repository::open(&path).unwrap();
+        assert_eq!(
+            repository.get_vehicle(&vehicle).unwrap().latest_km.get(),
+            100
+        );
+        let count: u32 = repository
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM tire_assignment_revisions",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        assert_foreign_keys(&repository);
+    }
+}
+
+#[test]
+fn tire_assignment_constraints_reject_foreign_components_and_roll_back() {
+    use gear_life_domain::{CreateVehicleRequest, ListComponentsRequest};
+    use serde_json::json;
+
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
+    let request: CreateVehicleRequest = serde_json::from_value(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-01-01"})).unwrap();
+    let first = repository
+        .create_vehicle(&request, true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    let second = repository
+        .create_vehicle(&request, true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    let list: ListComponentsRequest = serde_json::from_value(json!({"vehicleId": second})).unwrap();
+    let component = repository.list_components(&list).unwrap()[0]
+        .component
+        .vehicle_component_id
+        .0
+        .clone();
+    let result: Result<(), StorageError> = repository.transaction(|transaction| {
+        transaction.execute(
+            "INSERT INTO tire_assignment_revisions VALUES (?1, 0)",
+            [&first],
+        )?;
+        transaction.execute(
+            "INSERT INTO tire_current_assignments VALUES (?1, 'FL', ?2)",
+            rusqlite::params![first, component],
+        )?;
+        Ok(())
+    });
+    assert!(result.is_err());
+    let count: u32 = repository
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM tire_assignment_revisions",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}

@@ -5,9 +5,10 @@ import { FluidDisplay, componentLabel, labels, positionLabel } from './Correctio
 import { MaintenanceEntry, formatCost } from './Maintenance';
 import { ProjectionDetails, formatProfile } from './Projections';
 import { VehicleViewport } from './VehicleViewport';
+import { bindTires, hasTires, loadTires, positionAtService, sceneTires } from './tireBinding';
 
 type Components = Contracts['list_components'][1]['components'];
-type Data = { vehicleId: string; components: Components; projections: Contracts['get_vehicle_projections'][1]['projections']; history: Contracts['list_maintenance_history'][1]['entries'] };
+type Data = { vehicleId: string; components: Components; projections: Contracts['get_vehicle_projections'][1]['projections']; history: Contracts['list_maintenance_history'][1]['entries']; tires: Awaited<ReturnType<typeof loadTires>>; tireError: boolean };
 
 export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onDirtyChange, updateVersion = 0, startWrite, endWrite, reduced = false }: { onDirtyChange?: (value: boolean) => void; reduced?: boolean; startWrite?: () => boolean; endWrite?: () => void; vehicle: VehicleSummary; onClose: () => void; onSaved: () => Promise<void>; onCommitted?: () => void; updateVersion?: number }) {
   const vehicleId = vehicle.vehicle.vehicleId;
@@ -35,15 +36,17 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
     const current = ++request.current;
     setError('');
     try {
-      const [components, projections, history] = await Promise.all([commands.listComponents({ vehicleId }), commands.getVehicleProjections({ vehicleId }), commands.listMaintenanceHistory({ vehicleId })]);
+      const [components, projections, history, tireResult] = await Promise.all([commands.listComponents({ vehicleId }), commands.getVehicleProjections({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), loadTires(vehicle).then(value => ({ value, failed: false }), () => ({ value: null, failed: true }))]);
       if (current !== request.current) return;
-      setData({ vehicleId, components: components.components, projections: projections.projections, history: history.entries });
+      const tires = tireResult.value;
+      const entries = tireResult.failed ? components.components.map(item => item.definition.componentDefinitionId.startsWith('synthetic-uno-tire-') ? { ...item, definition: { ...item.definition, position: '' } } : item) : bindTires(components.components, tires?.state);
+      setData({ vehicleId, components: entries, projections: projections.projections, history: history.entries, tires, tireError: tireResult.failed });
       setSelected(previous => components.components.some(item => item.component.vehicleComponentId === previous) ? previous : '');
     } catch (error) {
       if (current === request.current) setError('Não foi possível carregar os componentes.');
       throw error;
     }
-  }, [vehicleId]);
+  }, [vehicleId, vehicle.vehicle.templateId, vehicle.vehicle.templateVersion]);
   useEffect(() => { load().catch(() => {}); return () => { request.current++; operation.current++; }; }, [load]);
   useEffect(() => {
     if (previousUpdate.current === updateVersion) return;
@@ -111,11 +114,12 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
   return <section className="empty-state workspace" aria-label="Explorador de componentes">
     <div className="workspace-heading"><div><h2>Componentes de {vehicle.vehicle.nickname}</h2><p>Perfil: {formatProfile(vehicle.vehicle.usageProfile)} · Modelo versão {vehicle.vehicle.templateVersion}</p></div><button type="button" onClick={onClose}>Fechar explorador</button></div>
     {error && <p role="alert">{error} <button type="button" disabled={busy || refreshing} onClick={() => { (stale ? retrySaved() : load()).catch(() => {}); }}>Tentar novamente</button></p>}
+    {data?.tireError && <p role="alert">Não foi possível carregar as posições e os rodízios dos pneus. <button type="button" disabled={busy || refreshing} onClick={() => { load().catch(() => {}); }}>Tentar novamente</button></p>}
     {stale && refreshing && !error && <p role="status">Atualizando dados...</p>}
     {stale && !refreshing && !error && <p role="alert">Não foi possível atualizar todos os dados. <button type="button" disabled={busy || refreshing} onClick={() => { retrySaved().catch(() => {}); }}>Tentar novamente</button></p>}
     {!data && !error && <p>Carregando componentes...</p>}
     {data && <div className="workspace-grid">
-      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} selectionVersion={selectionVersion} onSelect={select} />
+      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} tireAssignments={data.tireError && hasTires(vehicle) ? null : sceneTires(data.components, data.tires?.state)} selected={selected} selectionVersion={selectionVersion} onSelect={select} />
       <nav aria-label="Componentes"><label>Buscar componentes<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
         {item && <button type="button" className="details-link" onClick={() => { details.current?.focus(); details.current?.scrollIntoView?.({ block: 'start' }); }}>Ir para detalhes de {item.definition.displayName}</button>}
         {filtered.length === 0 && <p>{data.components.length ? 'Nenhum componente encontrado.' : 'Nenhum componente disponível para este veículo.'}</p>}
@@ -137,7 +141,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
             const previous = measurements[index - 1];
             return <li key={action.actionId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km <MeasurementDetails measurement={action.measurement} />{previous && compatibleMeasurements(previous.action.measurement, action.measurement) && <span>Comparável à medição anterior informada</span>}</li>;
           })}</ul>
-          <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />}</li>)}</ul></li>)}</ul>}
+          {data.tires && <><h4>Rodízios do pneu</h4><ul>{data.tires.rotations.filter(rotation => rotation.before.some(entry => entry.vehicleComponentId === selected)).map(rotation => <li key={rotation.rotationId}>{rotation.rotationDate} · {rotation.km.toLocaleString('pt-BR')} km · {positionLabel(rotation.before.find(entry => entry.vehicleComponentId === selected)?.position)} → {positionLabel(rotation.after.find(entry => entry.vehicleComponentId === selected)?.position)}</li>)}</ul></>}<h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{data.tires && positionAtService(selected, event.serviceDate, event.km, data.tires.state, data.tires.rotations) !== undefined && ` · Posição no serviço: ${positionAtService(selected, event.serviceDate, event.km, data.tires.state, data.tires.rotations) === null ? 'Indeterminada' : positionLabel(positionAtService(selected, event.serviceDate, event.km, data.tires.state, data.tires.rotations))}`}{action.findings && ` · ${action.findings}`}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />}</li>)}</ul></li>)}</ul>}
           </>}
         </>}
       </section>

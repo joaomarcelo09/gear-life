@@ -12,7 +12,7 @@ pub(super) fn validate_chronology(
     date: &str,
     km: u64,
 ) -> Result<(), StorageError> {
-    let mut statement = connection.prepare("SELECT date, km FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1)")?;
+    let mut statement = connection.prepare("SELECT date, km FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1 UNION ALL SELECT rotation_date, km FROM tire_rotations WHERE vehicle_id=?1)")?;
     let observations = statement.query_map([vehicle], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
     })?;
@@ -23,6 +23,25 @@ pub(super) fn validate_chronology(
         {
             return Err(StorageError::ChronologyConflict);
         }
+    }
+    Ok(())
+}
+
+pub(super) fn reject_rotation_service_tie(
+    connection: &Connection,
+    vehicle: &str,
+    date: &str,
+    km: u64,
+    rotation: bool,
+) -> Result<(), StorageError> {
+    let sql = if rotation {
+        "SELECT EXISTS(SELECT 1 FROM maintenance_events WHERE vehicle_id=?1 AND service_date=?2 AND km=?3)"
+    } else {
+        "SELECT EXISTS(SELECT 1 FROM tire_rotations WHERE vehicle_id=?1 AND rotation_date=?2 AND km=?3)"
+    };
+    let conflict: bool = connection.query_row(sql, params![vehicle, date, km], |row| row.get(0))?;
+    if conflict {
+        return Err(StorageError::ChronologyConflict);
     }
     Ok(())
 }
@@ -65,6 +84,13 @@ impl Repository {
             &request.vehicle_id.0,
             request.service_date.as_str(),
             request.kilometres.get(),
+        )?;
+        reject_rotation_service_tie(
+            &transaction,
+            &request.vehicle_id.0,
+            request.service_date.as_str(),
+            request.kilometres.get(),
+            false,
         )?;
         let event_id = id(&transaction)?;
         let now = timestamp(&transaction)?;

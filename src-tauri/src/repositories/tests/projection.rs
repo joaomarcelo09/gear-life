@@ -447,7 +447,7 @@ fn upgraded_ambiguous_history_does_not_block_independent_writes() {
     repository
         .connection()
         .execute_batch(
-            "DROP TABLE user_references; DROP TABLE baseline_declarations; PRAGMA user_version=6;",
+            "DROP TABLE tire_rotation_positions; DROP TABLE tire_rotations; DROP TABLE tire_current_assignments; DROP TABLE tire_initial_assignments; DROP TABLE tire_assignment_revisions; DROP INDEX vehicle_components_vehicle_id; DROP TABLE user_references; DROP TABLE baseline_declarations; PRAGMA user_version=6;",
         )
         .unwrap();
     drop(repository);

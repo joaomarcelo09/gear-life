@@ -4,6 +4,9 @@ import { usePreferences, type MotionPreference, type DisplayPreference } from '.
 import { errorMessage } from './errors';
 import { Projections, formatProfile } from './Projections';
 import { ComponentWorkspace } from './ComponentWorkspace';
+import { TireRotations } from './TireRotations';
+import { bindTires, loadTires, positionAtService } from './tireBinding';
+import { positionLabel } from './CorrectionDetails';
 import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
 import { fluidDetails, fluidDraft, fluidError } from './FluidFields';
 import { CorrectionEditor, CorrectionHistory, FluidDisplay, componentLabel, labels, type Editor } from './CorrectionDetails';
@@ -16,7 +19,7 @@ function identity(template: VehicleTemplate, demo = false) {
 
 export default function App() {
   const preferences = usePreferences();
-  const [view, setView] = useState<'garage' | 'explorer' | 'references' | 'history' | 'settings'>('garage');
+  const [view, setView] = useState<'garage' | 'explorer' | 'references' | 'history' | 'settings' | 'tires'>('garage');
   const viewHeading = useRef<HTMLHeadingElement>(null);
   const correctionError = useRef<HTMLParagraphElement>(null);
   const readingHeading = useRef<HTMLHeadingElement>(null);
@@ -30,6 +33,8 @@ export default function App() {
   const [usageProfile, setUsageProfile] = useState<'NORMAL' | 'SEVERE' | ''>('');
   const [projectionVehicle, setProjectionVehicle] = useState('');
   const [workspaceVehicle, setWorkspaceVehicle] = useState('');
+  const [tireVehicle, setTireVehicle] = useState('');
+  const tireDirty = useRef(false);
   const [nickname, setNickname] = useState('');
   const [km, setKm] = useState('');
   const [date, setDate] = useState('');
@@ -51,11 +56,19 @@ export default function App() {
     drafts.forEach(draft => { draft.current = false; });
     return true;
   }
+  function navigateView(next: typeof view) {
+    if (view === 'tires' && next !== 'tires') {
+      if (writingRef.current.has(tireVehicle) || !discardDrafts(tireDirty)) return;
+      setTireVehicle('');
+    }
+    setView(next);
+  }
   const [busy, setBusy] = useState(false);
   const [writing, setWriting] = useState<Set<string>>(new Set());
   const writingRef = useRef(new Set<string>());
   const [records, setRecords] = useState<Contracts['correction_records'][1] | null>(null);
   const [components, setComponents] = useState<Contracts['list_components'][1]['components']>([]);
+  const [tires, setTires] = useState<Awaited<ReturnType<typeof loadTires>>>(null);
   const [history, setHistory] = useState<Contracts['list_maintenance_history'][1]['entries']>([]);
   const [editing, setEditing] = useState<Editor | null>(null);
   const [reason, setReason] = useState('');
@@ -116,11 +129,14 @@ export default function App() {
     setRecords(null);
     setHistory([]);
     setComponents([]);
+    setTires(null);
     setReason('');
     try {
-      const [data, events, componentData] = await Promise.all([commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
+      const vehicle = vehicles.find(item => item.vehicle.vehicleId === vehicleId);
+      const [data, events, componentData, tireData] = await Promise.all([commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId }), vehicle ? loadTires(vehicle) : Promise.resolve(null)]);
       if (request !== currentRequest.current) return;
-      setComponents(componentData.components);
+      setComponents(bindTires(componentData.components, tireData?.state));
+      setTires(tireData);
       setRecords(data);
       setHistory(events.entries);
       setMessage('');
@@ -130,11 +146,13 @@ export default function App() {
 
   async function refreshAfterMaintenance(vehicleId: string) {
     setProjectionVersion(value => value + 1);
-    const [, data, events, componentData] = await Promise.all([refreshGarageVehicle(vehicleId), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
+    const vehicle = vehicles.find(item => item.vehicle.vehicleId === vehicleId);
+    const [, data, events, componentData, tireData] = await Promise.all([refreshGarageVehicle(vehicleId), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId }), vehicle ? loadTires(vehicle) : Promise.resolve(null)]);
     if (currentVehicle.current !== vehicleId) return;
     setRecords(data);
     setHistory(events.entries);
-    setComponents(componentData.components);
+    setComponents(bindTires(componentData.components, tireData?.state));
+    setTires(tireData);
     setRefreshVersion(value => value + 1);
   }
 
@@ -346,8 +364,9 @@ export default function App() {
     )}
     {state === 'ready' && (
       <>
-        <nav className="main-nav" aria-label="Navegação principal"><button type="button" aria-current={view === 'garage' ? 'page' : undefined} onClick={() => setView('garage')}>Garagem</button>{workspaceVehicle && <button type="button" aria-current={view === 'explorer' ? 'page' : undefined} onClick={() => setView('explorer')}>Explorador</button>}{projectionVehicle && <button type="button" aria-current={view === 'references' ? 'page' : undefined} onClick={() => setView('references')}>Referências</button>}{showRecords && <button type="button" aria-current={view === 'history' ? 'page' : undefined} onClick={() => setView('history')}>Histórico</button>}<button type="button" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}>Configurações</button></nav>
-        <h2 className="view-title" ref={viewHeading} tabIndex={-1}>{({ garage: 'Garagem', explorer: 'Explorador', references: 'Referências', history: 'Histórico e registros', settings: 'Configurações' })[view]}</h2>
+        <nav className="main-nav" aria-label="Navegação principal"><button type="button" aria-current={view === 'garage' ? 'page' : undefined} onClick={() => navigateView('garage')}>Garagem</button>{workspaceVehicle && <button type="button" aria-current={view === 'explorer' ? 'page' : undefined} onClick={() => navigateView('explorer')}>Explorador</button>}{projectionVehicle && <button type="button" aria-current={view === 'references' ? 'page' : undefined} onClick={() => navigateView('references')}>Referências</button>}{showRecords && <button type="button" aria-current={view === 'history' ? 'page' : undefined} onClick={() => navigateView('history')}>Histórico</button>}<button type="button" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => navigateView('settings')}>Configurações</button></nav>
+        <h2 className="view-title" ref={viewHeading} tabIndex={-1}>{({ garage: 'Garagem', explorer: 'Explorador', references: 'Referências', history: 'Histórico e registros', settings: 'Configurações', tires: 'Rodízio de pneus' })[view]}</h2>
+        {view === 'tires' && tireVehicle && <TireRotations key={tireVehicle} vehicleId={tireVehicle} onClose={() => navigateView('garage')} onDirtyChange={value => { tireDirty.current = value; }} startWrite={() => startWrite(tireVehicle)} endWrite={() => endWrite(tireVehicle)} onCommitted={() => { committed(tireVehicle, true); setRefreshVersion(value => value + 1); setProjectionVersion(value => value + 1); if (currentVehicle.current === tireVehicle) refreshAfterMaintenance(tireVehicle).catch(() => setMessage('Não foi possível atualizar os registros.')); }} />}
         <div hidden={view !== 'explorer'}>
         {workspaceVehicle && vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle) && <ComponentWorkspace key={workspaceVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle)!} onClose={() => { if (!discardDrafts(workspaceDirty)) return; garageRequest.current++; setWorkspaceVehicle(''); setView('garage'); }} onDirtyChange={value => { workspaceDirty.current = value; }} reduced={preferences.reduced} onCommitted={() => committed(workspaceVehicle)} updateVersion={workspaceUpdates[workspaceVehicle] ?? 0} onSaved={() => refreshGarageVehicle(workspaceVehicle)} startWrite={() => startWrite(workspaceVehicle)} endWrite={() => endWrite(workspaceVehicle)} />}
         </div>
@@ -374,6 +393,7 @@ export default function App() {
                   <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
                   <p>Componentes: {item.componentCounts.total} no total · {item.componentCounts.tracked} acompanhados, incluindo estimativas · {item.componentCounts.due} com prazo vencido ou devido · {item.componentCounts.unknown} com situação desconhecida</p>
                   <button type="button" disabled={writing.has(item.vehicle.vehicleId)} onClick={() => { if (!discardDrafts(historyDirty, correctionDirty, workspaceDirty, readingDirty, referenceDirty)) return; selectReadingVehicle(''); setProjectionVehicle(''); setWorkspaceVehicle(item.vehicle.vehicleId); setView('explorer'); }}>Explorar componentes</button>
+                  {item.vehicle.templateId === 'synthetic-uno-mille-fire-2003' && item.vehicle.templateVersion === 2 && <button type="button" disabled={writing.has(item.vehicle.vehicleId)} onClick={() => { if (!discardDrafts(historyDirty, correctionDirty, workspaceDirty, readingDirty, referenceDirty)) return; selectReadingVehicle(''); setProjectionVehicle(''); setTireVehicle(item.vehicle.vehicleId); setView('tires'); }}>Rodízio de pneus</button>}
                   <button type="button" onClick={() => { if (!discardDrafts(workspaceDirty, ...(projectionVehicle && projectionVehicle !== item.vehicle.vehicleId ? [referenceDirty] : []), ...(readingVehicle && readingVehicle !== item.vehicle.vehicleId ? [historyDirty, correctionDirty, readingDirty] : []))) return; garageRequest.current++; setWorkspaceVehicle(''); if (readingVehicle && readingVehicle !== item.vehicle.vehicleId) selectReadingVehicle(''); setProjectionVehicle(item.vehicle.vehicleId); setView('references'); }}>Ver referências</button>
                   <button type="button" disabled={busy || writing.has(item.vehicle.vehicleId)} onClick={() => { if (discardDrafts(historyDirty, correctionDirty, workspaceDirty, readingDirty, ...(projectionVehicle && projectionVehicle !== item.vehicle.vehicleId ? [referenceDirty] : []))) selectReadingVehicle(item.vehicle.vehicleId); }}>Registrar leitura</button>
                   <button type="button" disabled={busy || writing.has(item.vehicle.vehicleId)} onClick={() => { if (showRecords && readingVehicle === item.vehicle.vehicleId && records) setView('history'); else if (discardDrafts(historyDirty, correctionDirty, workspaceDirty, readingDirty, ...(projectionVehicle && projectionVehicle !== item.vehicle.vehicleId ? [referenceDirty] : []))) openRecords(item.vehicle.vehicleId); }}>Registros e correções</button>
@@ -413,7 +433,7 @@ export default function App() {
           <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event, actions}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}
             {event.notes && <p>Observações: {event.notes}</p>}{event.evidenceReference && <p>Comprovante: {event.evidenceReference}</p>}
             <button type="button" disabled={busy} onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
-            <ul>{records.actions.filter(item => actions.some(action => action.actionId === item.action.actionId)).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {componentLabel(components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition)} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />} <button type="button" disabled={busy} onClick={() => { if (!editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: action.ruleId, ruleVersion: action.ruleVersion, ...Object.fromEntries(Object.entries(measurementDraft(action.measurement)).map(([key, value]) => [`measurement_${key}`, value])) })) return; if (action.fluidDetails) setEditing(current => current && ({ ...current, fluid: action.fluidDetails!, fluidDraft: fluidDraft(action.fluidDetails!) })); }}>Corrigir ação</button></li>)}</ul>
+            <ul>{records.actions.filter(item => actions.some(action => action.actionId === item.action.actionId)).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {componentLabel(components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition)}{tires && positionAtService(action.vehicleComponentId, event.serviceDate, event.km, tires.state, tires.rotations) !== undefined && ` · Posição no serviço: ${positionAtService(action.vehicleComponentId, event.serviceDate, event.km, tires.state, tires.rotations) === null ? 'Indeterminada' : positionLabel(positionAtService(action.vehicleComponentId, event.serviceDate, event.km, tires.state, tires.rotations))}`} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />} <button type="button" disabled={busy} onClick={() => { if (!editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: action.ruleId, ruleVersion: action.ruleVersion, ...Object.fromEntries(Object.entries(measurementDraft(action.measurement)).map(([key, value]) => [`measurement_${key}`, value])) })) return; if (action.fluidDetails) setEditing(current => current && ({ ...current, fluid: action.fluidDetails!, fluidDraft: fluidDraft(action.fluidDetails!) })); }}>Corrigir ação</button></li>)}</ul>
           </li>)}</ul>}</HistoryFilters>
           {editing && message && <p ref={correctionError} tabIndex={-1} role="alert">{message}</p>}
           {editing && <div ref={correctionForm} onChangeCapture={() => { correctionDirty.current = true; }}><CorrectionEditor editing={editing} setEditing={value => { if (!value) correctionDirty.current = false; setEditing(value); }} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} /></div>}

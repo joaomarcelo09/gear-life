@@ -30,7 +30,16 @@ export type ProjectionService = { action: MaintenanceAction; serviceDate: string
 export type EffectiveBaseline = { date: string | null; km: number | null; precision: Precision; declaration: Baseline | null; action: ProjectionService | null };
 export type Projection = { vehicleComponentId: string; asOfDate: string; trackingState: 'UNKNOWN' | 'ESTIMATED' | 'TRACKED'; scheduleState: 'UNKNOWN' | 'NOT_DUE' | 'DUE_SOON' | 'DUE' | 'OVERDUE' | 'INSPECTION_REQUIRED'; strategy: Strategy; baseline: Baseline | null; scheduleBaseline: EffectiveBaseline | null; evidenceClass: EvidenceClass; mileageIsStale: boolean; reference: ReferenceRule | null; userReference: { referenceId: string; vehicleComponentId: string; lifespanKm: number; createdAt: string; revision: number } | null; source: Source | null; latestReading: Reading | null; latestService: ProjectionService | null; latestInspection: ProjectionService | null; progress: number | null; distanceRemainingKm: number | null; daysRemaining: number | null; dueDate: string | null; partialCoverage: boolean; coolantHistory?: { fullChange: EffectiveBaseline | null; elapsedDays: number | null; elapsedKm: number | null } | null };
 export type ReplacementValues = { nickname: string; usageProfile: UsageProfile | null } | { readingDate: string; km: number } | { serviceDate: string; km: number; costCents: number | null; notes: string | null; evidenceReference: string | null } | { vehicleComponentId: string; type: ActionType; findings: string | null; baselinePrecision: Precision; ruleId: string | null; ruleVersion: number | null; fluidDetails?: FluidDetails | null; measurement?: Measurement | null } | { purpose: 'INSTALLATION' | 'SERVICE' | 'COOLANT_FULL_CHANGE'; date: string | null; km: number | null; precision: Precision; origin: 'USER_DECLARATION' | 'MAINTENANCE_ACTION' } | { lifespanKm: number };
+export type TirePosition = 'FL' | 'FR' | 'RL' | 'RR';
+export type TireAssignment = { position: TirePosition; vehicleComponentId: string };
+export type TireAssignmentState = { vehicleId: string; revision: number; assignments: TireAssignment[] };
+export type TireRotation = { rotationId: string; vehicleId: string; rotationDate: string; km: number; notes: string | null; revision: number; assignmentRevision: number; before: TireAssignment[]; after: TireAssignment[] };
+export type RecordTireRotationRequest = { vehicleId: string; expectedRevision: number; rotationDate: string; km: number; notes?: string | null; before: TireAssignment[]; after: TireAssignment[] };
 export type Contracts = {
+  tire_assignments: [{ vehicleId: string }, TireAssignmentState];
+  tire_rotations: [{ vehicleId: string }, TireRotation[]];
+  record_tire_rotation: [RecordTireRotationRequest, TireRotation];
+  correct_tire_rotation: [{ rotationId: string; expectedRotationRevision: number; replacement: RecordTireRotationRequest; reason: string }, TireRotation];
   environment: [{}, { demo: boolean }];
   list_vehicles: [{}, { vehicles: VehicleSummary[] }];
   list_vehicle_templates: [{}, { templates: VehicleTemplate[] }];
@@ -55,6 +64,10 @@ function call<K extends keyof Contracts>(name: K, request: Contracts[K][0]): Pro
 }
 
 export const commands = {
+  tireAssignments: (request: Contracts['tire_assignments'][0]) => call('tire_assignments', request),
+  tireRotations: (request: Contracts['tire_rotations'][0]) => call('tire_rotations', request),
+  recordTireRotation: (request: Contracts['record_tire_rotation'][0]) => call('record_tire_rotation', request),
+  correctTireRotation: (request: Contracts['correct_tire_rotation'][0]) => call('correct_tire_rotation', request),
   environment: (request: Contracts['environment'][0]) => call('environment', request),
   listVehicles: (request: Contracts['list_vehicles'][0]) => call('list_vehicles', request),
   listVehicleTemplates: (request: Contracts['list_vehicle_templates'][0]) => call('list_vehicle_templates', request),

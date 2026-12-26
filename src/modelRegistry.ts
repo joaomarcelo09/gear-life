@@ -47,7 +47,8 @@ export function resolveModel(vehicle: VehicleSummary, registry: ModelDescriptor[
 export type TirePosition = 'fl' | 'fr' | 'rl' | 'rr';
 export type TireAssignments = Record<TirePosition, string>;
 
-export function mappingsForVehicle(mappings: ModelMapping[], assignments?: TireAssignments): ModelMapping[] {
+export function mappingsForVehicle(mappings: ModelMapping[], assignments?: TireAssignments | null): ModelMapping[] {
+  if (assignments === null) return mappings.filter(mapping => !/^uno_tire_(fl|fr|rl|rr)$/.test(mapping.node));
   if (!assignments) return mappings;
   const positions: TirePosition[] = ['fl', 'fr', 'rl', 'rr'];
   const tires = positions.map(position => mappings.find(mapping => mapping.node === `uno_tire_${position}`)?.componentIds[0]);

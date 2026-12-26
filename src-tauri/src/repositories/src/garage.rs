@@ -145,6 +145,7 @@ impl Repository {
                 ],
             )?;
         }
+        super::tire::initialize(&transaction, &vehicle_id)?;
         transaction.execute(
             "INSERT INTO odometer_readings VALUES (?1,?2,?3,?4,?5,0)",
             params![

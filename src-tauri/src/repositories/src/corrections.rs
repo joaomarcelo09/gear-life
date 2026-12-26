@@ -265,6 +265,13 @@ impl Repository {
                 )?;
             }
             ReplacementValues::MaintenanceEvent(value) => {
+                super::maintenance::reject_rotation_service_tie(
+                    &tx,
+                    &vehicle,
+                    value.service_date.as_str(),
+                    value.km.get(),
+                    false,
+                )?;
                 update_event(&tx, &request.entity_id, value, &mut prior, next)?;
             }
             ReplacementValues::MaintenanceAction(value) => {
@@ -313,7 +320,7 @@ impl Repository {
             }
             _ => return Err(StorageError::InvalidAction),
         }
-        let conflict: bool = tx.query_row("WITH observations AS (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1) SELECT EXISTS(SELECT 1 FROM observations a JOIN observations b ON a.date < b.date WHERE a.km > b.km)", [&vehicle], |r| r.get(0))?;
+        let conflict: bool = tx.query_row("WITH observations AS (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1 UNION ALL SELECT rotation_date, km FROM tire_rotations WHERE vehicle_id=?1) SELECT EXISTS(SELECT 1 FROM observations a JOIN observations b ON a.date < b.date WHERE a.km > b.km)", [&vehicle], |r| r.get(0))?;
         if conflict {
             return Err(StorageError::ChronologyConflict);
         }
