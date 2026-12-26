@@ -117,40 +117,27 @@ test('distinguishes components with the same name and position in navigation and
   expect(within(select).getByRole('option', { name: 'Roda · Esquerda · Rodas · c2' })).toBeTruthy();
 });
 
-test.each(['manual first', 'save first', 'save fails'])('manual refresh cannot clear a newer save reload: %s', async order => {
+test('manual refresh disables submission until it finishes', async () => {
   vi.spyOn(commands, 'listComponents').mockResolvedValue({ components });
   const projections = { projections: [], counts: vehicle.componentCounts };
-  let finishManual!: (value: typeof projections) => void;
-  let finishSave!: (value: typeof projections) => void;
-  let failSave!: (reason: Error) => void;
-  const manual = new Promise<typeof projections>(resolve => { finishManual = resolve; });
-  const saveLoad = new Promise<typeof projections>((resolve, reject) => { finishSave = resolve; failSave = reject; });
+  let finish!: (value: typeof projections) => void;
+  const pending = new Promise<typeof projections>(resolve => { finish = resolve; });
   const load = vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue(projections);
   vi.spyOn(commands, 'listMaintenanceHistory').mockResolvedValue({ entries: [], totals: { eventCount: 0, costCents: 0, eventsWithCost: 0 } });
-  vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Awaited<ReturnType<typeof commands.recordMaintenance>>);
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Awaited<ReturnType<typeof commands.recordMaintenance>>);
   render(<ComponentWorkspace vehicle={vehicle} onClose={() => {}} onSaved={async () => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Roda · Esquerda' }));
   fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
   fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-02-01' } });
   fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
-  load.mockReturnValueOnce(manual).mockReturnValueOnce(saveLoad);
+  load.mockReturnValueOnce(pending);
   fireEvent.click(screen.getByRole('button', { name: 'Atualizar componentes' }));
+  expect(screen.getByRole('button', { name: 'Salvar manutenção' }).matches(':disabled')).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => { finish(projections); await pending; });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Salvar manutenção' }).matches(':disabled')).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
-  const finishOld = async () => { await act(async () => { finishManual(projections); await manual; }); };
-  const finishNew = async () => { await act(async () => { if (order === 'save fails') failSave(new Error('offline')); else finishSave(projections); await saveLoad.catch(() => {}); }); };
-  if (order === 'save first') { await finishNew(); await finishOld(); }
-  else {
-    await finishOld();
-    expect(screen.getByText('Atualizando dados...')).toBeTruthy();
-    expect(screen.queryByText('Nenhuma manutenção registrada.')).toBeNull();
-    expect((screen.getByRole('button', { name: 'Atualizar componentes' }) as HTMLButtonElement).disabled).toBe(true);
-    await finishNew();
-  }
-  if (order === 'save fails') {
-    expect(await screen.findByText(/Manutenção salva, mas não foi possível atualizar/)).toBeTruthy();
-    expect(screen.queryByText('Nenhuma manutenção registrada.')).toBeNull();
-  } else expect(await screen.findByText('Nenhuma manutenção registrada.')).toBeTruthy();
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 });
 
 test.each(['reading', 'correction'])('external %s completion reloads an open workspace', async () => {

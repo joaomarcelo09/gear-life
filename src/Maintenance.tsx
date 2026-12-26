@@ -8,7 +8,7 @@ const types: ActionType[] = ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAI
 const precisions: Precision[] = ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
 const blankAction = (): Action => ({ vehicleComponentId: '', type: 'INSPECTION', findings: '', baselinePrecision: 'UNKNOWN' });
 
-export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved, refreshVersion = 0, initialComponentId = '', autoFocus = false }: { autoFocus?: boolean; initialComponentId?: string; vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void>; refreshVersion?: number }) {
+export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved, refreshVersion = 0, initialComponentId = '', autoFocus = false, startWrite, endWrite }: { startWrite?: () => boolean; endWrite?: () => void; autoFocus?: boolean; initialComponentId?: string; vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void>; refreshVersion?: number }) {
   const [date, setDate] = useState('');
   const [km, setKm] = useState('');
   const [cost, setCost] = useState('');
@@ -33,6 +33,7 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
     const cents = match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
     if (cents !== null && !Number.isSafeInteger(cents)) { setError('O custo é muito alto.'); return; }
     if (!actions.length || actions.some(action => !action.vehicleComponentId)) { setError('Selecione o componente de cada ação.'); return; }
+    if (startWrite && !startWrite()) return;
     setBusy(true);
     setError('');
     try {
@@ -41,12 +42,13 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
       const issue = err as { code?: string; field?: string };
       setError(issue.code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : `Não foi possível salvar. Confira ${issue.field ? labels[issue.field] ?? issue.field : 'os campos'} e tente novamente.`);
       setBusy(false);
+      endWrite?.();
       return;
     }
     setDate(''); setKm(''); setCost(''); setNotes(''); setEvidence(''); setActions([{ ...blankAction(), vehicleComponentId: initialComponentId }]);
     try { await onSaved(vehicleId); setSuccess('Manutenção salva.'); }
     catch { setSuccess('Manutenção salva, mas não foi possível atualizar os dados. Atualize os registros.'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); endWrite?.(); }
   }
   return <section><h3>Registrar manutenção</h3>
     {components.length === 0 ? <p>Nenhum componente disponível para este veículo.</p> : <form onSubmit={submit} onChange={() => setSuccess(value => value === 'Manutenção salva.' ? '' : value)} onInvalid={() => setSuccess('')}>
