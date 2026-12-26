@@ -1,0 +1,32 @@
+import modelUrl from '../assets/models/hatchback.glb?url';
+import manifest from '../assets/models/hatchback.manifest.json';
+import type { VehicleSummary } from './commands';
+import { assemblies, hatchbackAssemblies, type Assembly } from './vehicleScene';
+
+export type ModelMapping = { node: string; componentIds: string[]; sharedReason: string | null; explosionOffset: number[] };
+export type ModelManifest = { schemaVersion: number; assetId: string; compatibleTemplates: { templateId: string; version: number }[]; mappings: ModelMapping[]; unmappedComponents: string[] };
+export type ModelDescriptor = { templateId: string; version: number; assetId: string | null; assemblies: Assembly[] | null; model?: { url: string; manifest: ModelManifest; contextNodes: string[] } };
+
+export const modelRegistry: ModelDescriptor[] = [
+  { templateId: 'synthetic-fictional-template', version: 4, assetId: null, assemblies },
+  { templateId: 'synthetic-fictional-template', version: 5, assetId: 'fictional-hatchback', assemblies: hatchbackAssemblies, model: { url: modelUrl, manifest, contextNodes: ['body_shell'] } },
+];
+
+export function resolveModel(vehicle: VehicleSummary, registry: ModelDescriptor[] = modelRegistry) {
+  const { template } = vehicle;
+  if (!template || vehicle.vehicle.templateId !== template.templateId || vehicle.vehicle.templateVersion !== template.version) return null;
+  const matches = registry.filter(entry => entry.templateId === template.templateId && entry.version === template.version && entry.assetId === template.assetId);
+  if (matches.length !== 1) return null;
+  const descriptor = matches[0];
+  if (descriptor.model) {
+    const { manifest: modelManifest } = descriptor.model;
+    if (modelManifest.schemaVersion !== 1 || modelManifest.assetId !== descriptor.assetId || !modelManifest.compatibleTemplates.some(item => item.templateId === descriptor.templateId && item.version === descriptor.version)) return null;
+    const nodes = new Set<string>();
+    for (const mapping of modelManifest.mappings) {
+      if (!mapping.node || nodes.has(mapping.node) || !mapping.componentIds.length || new Set(mapping.componentIds).size !== mapping.componentIds.length || (mapping.componentIds.length > 1 && !mapping.sharedReason?.trim()) || (mapping.componentIds.length === 1 && mapping.sharedReason !== null) || mapping.explosionOffset.length !== 3 || mapping.explosionOffset.some(value => !Number.isFinite(value)) || mapping.componentIds.some(id => modelManifest.unmappedComponents.includes(id))) return null;
+      nodes.add(mapping.node);
+    }
+    if (new Set(descriptor.model.contextNodes).size !== descriptor.model.contextNodes.length || descriptor.model.contextNodes.some(node => !node || nodes.has(node))) return null;
+  }
+  return descriptor;
+}

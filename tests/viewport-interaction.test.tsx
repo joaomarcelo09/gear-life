@@ -9,7 +9,7 @@ vi.mock('@react-three/drei', () => ({ OrbitControls: () => null }));
 afterEach(cleanup);
 
 test('unmapped selection exits isolation permanently and keyboard controls are documented', () => {
-  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 4 } } as VehicleSummary;
+  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 4 }, template: { templateId: 'synthetic-fictional-template', version: 4, assetId: null } } as VehicleSummary;
   const components = [
     { component: { vehicleComponentId: 'mapped' }, definition: { componentDefinitionId: 'synthetic-component', displayName: 'Motor', position: '' } },
     { component: { vehicleComponentId: 'unmapped' }, definition: { componentDefinitionId: 'unmapped', displayName: 'Outro', position: '' } },
@@ -33,7 +33,7 @@ test('unmapped selection exits isolation permanently and keyboard controls are d
 test('a failed bundled model keeps the illustrative controls and selection available', async () => {
   const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
   vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, _load, _progress, error) => { error?.(new Error('corrupt model')); return undefined as never; });
-  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 5 } } as VehicleSummary;
+  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 5 }, template: { templateId: 'synthetic-fictional-template', version: 5, assetId: 'fictional-hatchback' } } as VehicleSummary;
   const components = [{ component: { vehicleComponentId: 'unmapped' }, definition: { componentDefinitionId: 'synthetic-unmapped', displayName: 'Outro', position: '' } }] as Contracts['list_components'][1]['components'];
   const onSelect = vi.fn();
   render(<VehicleViewport vehicle={vehicle} components={components} selected="unmapped" onSelect={onSelect} />);
@@ -54,7 +54,7 @@ test('a missing model assembly remains selectable from the fallback list', async
     scene.add(node);
   }
   vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, load) => { load?.({ scene } as never); return undefined as never; });
-  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 5 } } as VehicleSummary;
+  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 5 }, template: { templateId: 'synthetic-fictional-template', version: 5, assetId: 'fictional-hatchback' } } as VehicleSummary;
   const components = [{ component: { vehicleComponentId: 'oil' }, definition: { componentDefinitionId: 'synthetic-interval', displayName: 'Óleo', position: 'Dianteiro' } }] as Contracts['list_components'][1]['components'];
   const onSelect = vi.fn();
   render(<VehicleViewport vehicle={vehicle} components={components} selected="oil" onSelect={onSelect} />);
