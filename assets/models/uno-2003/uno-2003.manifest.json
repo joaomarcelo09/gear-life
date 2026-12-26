@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "assetId": "illustrative-uno-mille-fire-2003",
+  "modelPath": "uno-2003.glb",
+  "compatibleTemplates": [
+    {
+      "templateId": "synthetic-uno-mille-fire-2003",
+      "version": 1
+    }
+  ],
+  "mappings": [
+    {
+      "node": "uno_oil_filter",
+      "componentIds": [
+        "synthetic-uno-oil-filter"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.9,
+        0.9,
+        1.1
+      ]
+    },
+    {
+      "node": "uno_battery",
+      "componentIds": [
+        "synthetic-uno-battery"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.9,
+        1.2,
+        -1.1
+      ]
+    },
+    {
+      "node": "uno_air_filter_housing",
+      "componentIds": [
+        "synthetic-uno-air-filter-housing"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.5,
+        1.4,
+        1.1
+      ]
+    },
+    {
+      "node": "uno_coolant_reservoir",
+      "componentIds": [
+        "synthetic-uno-coolant-reservoir"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.5,
+        1.7,
+        -1.1
+      ]
+    }
+  ],
+  "unmappedComponents": [
+    "synthetic-uno-engine-oil",
+    "synthetic-uno-coolant"
+  ],
+  "provenance": {
+    "schemaVersion": 1,
+    "creator": "OpenAI Codex",
+    "origin": "Original geometry created for Gear Life at the user\u2019s request from textual description; no external models, textures, reference images or vehicle measurements.",
+    "productionMethod": "Procedurally authored in Blender using create_uno.py and exported as glTF 2.0.",
+    "rights": {
+      "kind": "OWNERSHIP_UNSPECIFIED",
+      "details": "Created for use in this project at the user\u2019s request. Ownership and further reuse terms have not been established.",
+      "attribution": "No third-party attribution applies."
+    },
+    "alterations": [
+      "OpenAI Codex added original window frames, pillars, sills and four illustrative service assemblies."
+    ]
+  }
+}

@@ -391,3 +391,40 @@ fn independent_fixture_manifest_matches_model_contract() {
     assert_eq!(manifest.mappings[1].original.position, [1.0, 0.0, 0.0]);
     assert_eq!(manifest.mappings[2].original.position, [0.0, 0.0, 1.0]);
 }
+
+#[test]
+fn uno_service_manifest_matches_export_and_catalog() {
+    let catalog = Catalog::parse(include_str!("../../../fixtures/demo-v6.json")).unwrap();
+    let manifest = ModelManifest::parse(include_str!(
+        "../../../../assets/models/uno-2003/uno-2003.manifest.json"
+    ))
+    .unwrap();
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/models/uno-2003");
+    assert_eq!(manifest.validate(&catalog, &bundle).unwrap().unmapped_components,
+        vec!["synthetic-uno-coolant", "synthetic-uno-engine-oil"]);
+    let expected = [
+        ("uno_oil_filter", "synthetic-uno-oil-filter"),
+        ("uno_battery", "synthetic-uno-battery"),
+        ("uno_air_filter_housing", "synthetic-uno-air-filter-housing"),
+        ("uno_coolant_reservoir", "synthetic-uno-coolant-reservoir"),
+    ];
+    assert_eq!(manifest.mappings.len(), expected.len());
+    for (node, component) in expected {
+        let mapping = manifest.mappings.iter().find(|m| m.node == node).unwrap();
+        assert_eq!(mapping.component_ids, vec![component]);
+        assert!(mapping.explosion_offset.iter().all(|v| v.is_finite()));
+        assert!(mapping.explosion_offset.iter().any(|v| *v != 0.0));
+    }
+    let mut invalid = manifest.clone();
+    invalid.asset_id = "wrong".into();
+    assert!(invalid.validate(&catalog, &bundle).is_err());
+    invalid = manifest.clone();
+    invalid.compatible_templates[0].version += 1;
+    assert!(invalid.validate(&catalog, &bundle).is_err());
+    invalid = manifest.clone();
+    invalid.mappings[0].node = "missing".into();
+    assert!(invalid.validate(&catalog, &bundle).is_err());
+    invalid = manifest.clone();
+    invalid.mappings[0].original.position[0] += 0.1;
+    assert!(invalid.validate(&catalog, &bundle).is_err());
+}
