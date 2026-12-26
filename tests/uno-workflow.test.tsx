@@ -75,8 +75,21 @@ test('scene selection, isolation and replacement retain the Uno component and vi
     expect(screen.getByRole('button', { name: 'Isolar selecionado' }).getAttribute('aria-pressed')).toBe('true');
   }
   for (const mode of ['Explodido', 'Isolar selecionado', 'Normal', 'Explodido']) fireEvent.click(screen.getByRole('button', { name: mode }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filtro de óleo · Sem posição' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '456' } });
   fireEvent.click(screen.getByRole('button', { name: 'Restaurar e redefinir câmera' }));
   expect(screen.getByRole('button', { name: 'Normal' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Cena: uno_oil_filter' }).getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('button', { name: 'Filtro de óleo · Sem posição' }).getAttribute('aria-pressed')).toBe('true');
+  expect(within(screen.getByRole('region', { name: 'Detalhes do componente' })).getByText(/2024-02-01 · 120 km/)).toBeTruthy();
+  expect((screen.getByLabelText('Quilometragem do serviço') as HTMLInputElement).value).toBe('456');
+  fireEvent.click(screen.getByRole('button', { name: 'Filtro de óleo · Sem posição' }));
+  expect(screen.getByRole('button', { name: 'Cena: uno_oil_filter' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Restaurar e redefinir câmera' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Isolar selecionado' }));
+  expect(screen.getByRole('button', { name: 'Cena: uno_oil_filter' }).getAttribute('aria-pressed')).toBe('true');
+  expect((screen.getByLabelText('Quilometragem do serviço') as HTMLInputElement).value).toBe('456');
 });
 
 test.each(['missing', 'corrupt', 'webgl'])('Uno %s fallback preserves component selection without another model', async failure => {

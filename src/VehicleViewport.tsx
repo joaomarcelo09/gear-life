@@ -10,7 +10,7 @@ import type { Contracts, VehicleSummary } from './commands';
 import { assemblyVisible, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
 
 type Components = Contracts['list_components'][1]['components'];
-type Props = { vehicle: VehicleSummary; components: Components; selected: string; onSelect: (id: string) => void; reduced?: boolean; tireAssignments?: TireAssignments };
+type Props = { vehicle: VehicleSummary; components: Components; selected: string; selectionVersion?: number; onSelect: (id: string) => void; reduced?: boolean; tireAssignments?: TireAssignments };
 
 class ViewportBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -89,9 +89,10 @@ export function VehicleViewport(props: Props) {
   return <VehicleViewportContent key={key} {...props} />;
 }
 
-function VehicleViewportContent({ vehicle, components, selected, onSelect, reduced: preference, tireAssignments }: Props) {
+function VehicleViewportContent({ vehicle, components, selected, selectionVersion = 0, onSelect, reduced: preference, tireAssignments }: Props) {
   const [mode, setMode] = useState<SceneMode>('normal');
   const [resetKey, setResetKey] = useState(0);
+  const [clearedSelection, setClearedSelection] = useState<{ selected: string; version: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const [keyboard, setKeyboard] = useState({ key: '', sequence: 0 });
   const [systemReduced, setReduced] = useState(false);
@@ -134,6 +135,7 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
   };
   const unmapped = components.filter(entry => !isMapped(entry.definition.componentDefinitionId));
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
+  const visualSelected = clearedSelection?.selected === selected && clearedSelection.version === selectionVersion ? '' : selected;
   const activeMode = mode === 'isolated' && !isMapped(selectedDefinition) ? 'normal' : mode;
   useLayoutEffect(() => { if (mode !== activeMode) setMode(activeMode); }, [mode, activeMode]);
   return <div className="workspace-viewport" role="region" aria-label="Visualização do veículo">
@@ -147,13 +149,13 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
           setKeyboard(value => ({ key: event.key, sequence: value.sequence + 1 }));
         }
       }}>
-        <ViewportBoundary onError={() => setFailed(true)}><Canvas frameloop="demand" camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Prévia 3D opcional. Use a lista para navegar pelos componentes com o teclado.</p>}><Scene vehicleId={vehicle.vehicle.vehicleId} components={components} selected={selected} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} descriptor={descriptor!} tireAssignments={tireAssignments} mode={activeMode} /></Canvas></ViewportBoundary>
+        <ViewportBoundary onError={() => setFailed(true)}><Canvas frameloop="demand" camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Prévia 3D opcional. Use a lista para navegar pelos componentes com o teclado.</p>}><Scene vehicleId={vehicle.vehicle.vehicleId} components={components} selected={visualSelected} reduced={reduced} onSelect={id => { if (id === selected) setClearedSelection(null); onSelect(id); }} resetKey={resetKey} keyboard={keyboard} model={model} descriptor={descriptor!} tireAssignments={tireAssignments} mode={activeMode} /></Canvas></ViewportBoundary>
       </div>
       <div className="viewport-controls" aria-label="Controles da visualização">
         <button type="button" aria-pressed={activeMode === 'normal'} onClick={() => setMode('normal')}>Normal</button>
         <button type="button" aria-pressed={activeMode === 'exploded'} onClick={() => setMode('exploded')}>Explodido</button>
-        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!isMapped(selectedDefinition)} onClick={() => setMode('isolated')}>Isolar selecionado</button>
-        <button type="button" onClick={() => { setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
+        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!isMapped(selectedDefinition)} onClick={() => { setClearedSelection(null); setMode('isolated'); }}>Isolar selecionado</button>
+        <button type="button" onClick={() => { setClearedSelection({ selected, version: selectionVersion }); setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
       </div>
       {modelDescriptor && <p>Use Explodido para revelar e selecionar peças que ficam ocultas pela carroceria.</p>}
       <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>

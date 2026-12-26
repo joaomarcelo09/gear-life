@@ -13,6 +13,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
   const [loaded, setData] = useState<Data | null>(null);
   const data = loaded?.vehicleId === vehicleId ? loaded : null;
   const [selected, setSelected] = useState('');
+  const [selectionVersion, setSelectionVersion] = useState(0);
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,6 +67,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
     if (id !== selected && dirty.current && !window.confirm('Descartar as alterações não salvas?')) return false;
     if (id !== selected) { dirty.current = false; onDirtyChange?.(false); setShowForm(false); }
     setSelected(id);
+    setSelectionVersion(value => value + 1);
     return true;
   }
   function navigate(event: KeyboardEvent<HTMLButtonElement>, id: string) {
@@ -111,7 +113,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
     {stale && !refreshing && !error && <p role="alert">Não foi possível atualizar todos os dados. <button type="button" disabled={busy || refreshing} onClick={() => { retrySaved().catch(() => {}); }}>Tentar novamente</button></p>}
     {!data && !error && <p>Carregando componentes...</p>}
     {data && <div className="workspace-grid">
-      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} onSelect={select} />
+      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} selectionVersion={selectionVersion} onSelect={select} />
       <nav aria-label="Componentes"><label>Buscar componentes<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
         {item && <button type="button" className="details-link" onClick={() => { details.current?.focus(); details.current?.scrollIntoView?.({ block: 'start' }); }}>Ir para detalhes de {item.definition.displayName}</button>}
         {filtered.length === 0 && <p>{data.components.length ? 'Nenhum componente encontrado.' : 'Nenhum componente disponível para este veículo.'}</p>}
