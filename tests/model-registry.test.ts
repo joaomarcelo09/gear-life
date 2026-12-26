@@ -17,6 +17,17 @@ test('resolves only exact and compatible pinned identities', () => {
   expect(resolveModel(vehicle, [{ ...independentModel, model: { ...model, manifest: { ...model.manifest, assetId: 'other' } } }])).toBeNull();
   expect(resolveModel(vehicle, [{ ...independentModel, model: { ...model, manifest: { ...model.manifest, compatibleTemplates: [] } } }])).toBeNull();
   expect(resolveModel(vehicle, [{ ...independentModel, model: { ...model, manifest: { ...model.manifest, mappings: [{ ...model.manifest.mappings[2], sharedReason: null }] } } }])).toBeNull();
+  const mapping = model.manifest.mappings[0];
+  for (const mappings of [
+    [mapping, mapping],
+    [{ ...mapping, componentIds: [] }],
+    [{ ...mapping, componentIds: ['test-rotor', 'test-rotor'], sharedReason: 'duplicate' }],
+    [{ ...mapping, sharedReason: 'unexpected' }],
+    [{ ...mapping, explosionOffset: [0, 0, Infinity] }],
+    [{ ...mapping, componentIds: ['test-unmapped'] }],
+  ]) {
+    expect(resolveModel(vehicle, [{ ...independentModel, model: { ...model, manifest: { ...model.manifest, mappings } } }])).toBeNull();
+  }
 });
 
 test('registered demonstration snapshots resolve only with their own assets', () => {
@@ -34,6 +45,14 @@ test('independent local GLB has usable multi-node and shared mappings and named 
   const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
   const scene = (await new GLTFLoader().parseAsync(bytes.buffer, '')).scene;
   const mappings = independentModel.model!.manifest.mappings;
+  expect(independentModel.model!.manifest.modelPath).toBe('independent.glb');
+  expect(independentModel.model!.manifest.provenance.rights.kind).toBe('OWNED');
+  for (const mapping of mappings) {
+    const node = scene.getObjectByName(mapping.node)!;
+    expect(node.position.toArray()).toEqual(mapping.original.position);
+    expect(node.quaternion.toArray()).toEqual(mapping.original.rotation);
+    expect(node.scale.toArray()).toEqual(mapping.original.scale);
+  }
   expect(scene.getObjectByName('platform')).toBeTruthy();
   expect(scene.getObjectByName('body_shell')).toBeUndefined();
   expect(availableMappings(scene, mappings).filter(item => item.componentIds.includes('test-rotor'))).toHaveLength(2);

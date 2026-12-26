@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "assetId": "test-asset",
+  "modelPath": "independent.glb",
+  "compatibleTemplates": [
+    {
+      "templateId": "test-independent",
+      "version": 7
+    }
+  ],
+  "mappings": [
+    {
+      "node": "rotor_left",
+      "componentIds": [
+        "test-rotor"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          -1,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "node": "rotor_right",
+      "componentIds": [
+        "test-rotor"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          1,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "node": "shared_bracket",
+      "componentIds": [
+        "test-bracket",
+        "test-mount"
+      ],
+      "sharedReason": "One bracket represents both definitions",
+      "original": {
+        "position": [
+          0,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "unmappedComponents": [
+    "test-unmapped"
+  ],
+  "provenance": {
+    "schemaVersion": 1,
+    "creator": "Gear Life",
+    "origin": "Original synthetic test fixture",
+    "productionMethod": "Programmatically generated geometry",
+    "rights": {
+      "kind": "OWNED",
+      "details": "Original fixture created for Gear Life tests",
+      "attribution": "Gear Life"
+    },
+    "alterations": []
+  }
+}

@@ -3,8 +3,8 @@ import manifest from '../assets/models/hatchback.manifest.json';
 import type { VehicleSummary } from './commands';
 import { assemblies, hatchbackAssemblies, type Assembly } from './vehicleScene';
 
-export type ModelMapping = { node: string; componentIds: string[]; sharedReason: string | null; explosionOffset: number[] };
-export type ModelManifest = { schemaVersion: number; assetId: string; compatibleTemplates: { templateId: string; version: number }[]; mappings: ModelMapping[]; unmappedComponents: string[] };
+export type ModelMapping = { node: string; componentIds: string[]; sharedReason: string | null; original: { position: number[]; rotation: number[]; scale: number[] }; explosionOffset: number[] };
+export type ModelManifest = { schemaVersion: number; assetId: string; modelPath: string; provenance: { schemaVersion: number; creator: string; origin: string; productionMethod: string; rights: { kind: string; details: string; attribution: string }; alterations: string[] }; compatibleTemplates: { templateId: string; version: number }[]; mappings: ModelMapping[]; unmappedComponents: string[] };
 export type ModelDescriptor = { templateId: string; version: number; assetId: string | null; assemblies: Assembly[] | null; model?: { url: string; manifest: ModelManifest; contextNodes: string[] } };
 
 export const modelRegistry: ModelDescriptor[] = [
@@ -23,7 +23,12 @@ export function resolveModel(vehicle: VehicleSummary, registry: ModelDescriptor[
     if (modelManifest.schemaVersion !== 1 || modelManifest.assetId !== descriptor.assetId || !modelManifest.compatibleTemplates.some(item => item.templateId === descriptor.templateId && item.version === descriptor.version)) return null;
     const nodes = new Set<string>();
     for (const mapping of modelManifest.mappings) {
-      if (!mapping.node || nodes.has(mapping.node) || !mapping.componentIds.length || new Set(mapping.componentIds).size !== mapping.componentIds.length || (mapping.componentIds.length > 1 && !mapping.sharedReason?.trim()) || (mapping.componentIds.length === 1 && mapping.sharedReason !== null) || mapping.explosionOffset.length !== 3 || mapping.explosionOffset.some(value => !Number.isFinite(value)) || mapping.componentIds.some(id => modelManifest.unmappedComponents.includes(id))) return null;
+      if (!mapping.node || nodes.has(mapping.node)) return null;
+      if (!mapping.componentIds.length || new Set(mapping.componentIds).size !== mapping.componentIds.length) return null;
+      if (mapping.componentIds.length > 1 && !mapping.sharedReason?.trim()) return null;
+      if (mapping.componentIds.length === 1 && mapping.sharedReason !== null) return null;
+      if (mapping.explosionOffset.length !== 3 || mapping.explosionOffset.some(value => !Number.isFinite(value))) return null;
+      if (mapping.componentIds.some(id => modelManifest.unmappedComponents.includes(id))) return null;
       nodes.add(mapping.node);
     }
     if (new Set(descriptor.model.contextNodes).size !== descriptor.model.contextNodes.length || descriptor.model.contextNodes.some(node => !node || nodes.has(node))) return null;

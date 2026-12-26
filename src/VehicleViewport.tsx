@@ -65,11 +65,11 @@ function Scene({ vehicleId, components, selected, mode, reduced, onSelect, reset
   const activeMode = mode;
   const { camera } = useThree();
   const controls = useRef<OrbitControlsImpl>(null);
-  useEffect(() => { if (controls.current) resetCamera(camera, controls.current); }, [camera, resetKey]);
+  useEffect(() => { if (!model && controls.current) resetCamera(camera, controls.current); }, [camera, model, resetKey]);
   useEffect(() => { if (controls.current && keyboard.key) moveCamera(camera, controls.current, keyboard.key); }, [camera, keyboard]);
   return <>
     <ambientLight intensity={1.1} /><directionalLight position={[4, 7, 5]} intensity={2.5} />
-    {model ? <HatchbackModel descriptor={{ mappings: descriptor.model!.manifest.mappings, contextNodes: descriptor.model!.contextNodes }} scene={model} selected={selectedDefinition} mode={activeMode} reduced={reduced} controls={controls} onSelect={id => { const entries = components.filter(item => item.definition.componentDefinitionId === id && item.component.vehicleId === vehicleId); if (entries.length === 1) onSelect(entries[0].component.vehicleComponentId); }} /> : <>
+    {model ? <HatchbackModel resetKey={resetKey} descriptor={{ mappings: descriptor.model!.manifest.mappings, contextNodes: descriptor.model!.contextNodes }} scene={model} selected={selectedDefinition} mode={activeMode} reduced={reduced} controls={controls} onSelect={id => { const entries = components.filter(item => item.definition.componentDefinitionId === id && item.component.vehicleId === vehicleId); if (entries.length === 1) onSelect(entries[0].component.vehicleComponentId); }} /> : <>
     <Body visible={activeMode !== 'isolated'} reduced={reduced} />
     {(descriptor.assemblies ?? []).map(assembly => {
       const entries = components.filter(item => item.definition.componentDefinitionId === assembly.id && item.component.vehicleId === vehicleId);
@@ -95,7 +95,7 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
   const [keyboard, setKeyboard] = useState({ key: '', sequence: 0 });
   const [systemReduced, setReduced] = useState(false);
   const reduced = preference ?? systemReduced;
-  const canvas = useRef<HTMLDivElement>(null);
+  const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
   const [model, setModel] = useState<Object3D | null>(null);
   const [modelFailed, setModelFailed] = useState(false);
   const descriptor = resolveModel(vehicle);
@@ -120,11 +120,11 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
     return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => {
-    const element = canvas.current;
+    const element = canvas;
     const lost = (event: Event) => { event.preventDefault(); setFailed(true); };
     element?.addEventListener('webglcontextlost', lost, true);
     return () => element?.removeEventListener('webglcontextlost', lost, true);
-  }, [supported, failed]);
+  }, [canvas]);
   const isMapped = (id: string | undefined) => {
     if (!descriptor || !id) return false;
     if (model) return availableMappings(model, descriptor.model!.manifest.mappings).some(mapping => mapping.componentIds.includes(id));
@@ -147,7 +147,7 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
         <button type="button" onClick={() => { setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
       </div>
       <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>
-      <div className="vehicle-canvas" ref={canvas} tabIndex={0} role="group" aria-label="Controles de câmera da visualização" onKeyDown={event => {
+      <div className="vehicle-canvas" ref={setCanvas} tabIndex={0} role="group" aria-label="Controles de câmera da visualização" onKeyDown={event => {
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-'].includes(event.key)) {
           event.preventDefault();
           setKeyboard(value => ({ key: event.key, sequence: value.sequence + 1 }));

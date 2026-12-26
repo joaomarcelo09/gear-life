@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -53,4 +53,22 @@ test('stale loads cannot activate an unsupported vehicle and context loss preser
   const camera = await screen.findByRole('group', { name: 'Controles de câmera da visualização' });
   fireEvent(camera, new Event('webglcontextlost', { bubbles: true, cancelable: true }));
   await waitFor(() => expect(screen.getByText('Visualização do modelo indisponível.')).toBeTruthy());
+});
+
+
+test('asynchronous failure mounts a fallback with a removable context loss listener', async () => {
+  let fail: (() => void) | undefined;
+  vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, _load, _progress, error) => { fail = () => error?.(new ErrorEvent('error')); return undefined as never; });
+  const demo = { ...vehicle, vehicle: { ...vehicle.vehicle, templateId: 'synthetic-fictional-template', templateVersion: 5 }, template: { ...vehicle.template, templateId: 'synthetic-fictional-template', version: 5, assetId: 'fictional-hatchback' } };
+  const view = render(<VehicleViewport vehicle={demo} components={components} selected="" onSelect={vi.fn()} />);
+  expect(screen.queryByRole('group', { name: 'Controles de câmera da visualização' })).toBeNull();
+  act(() => fail?.());
+  const canvas = await screen.findByRole('group', { name: 'Controles de câmera da visualização' });
+  const remove = vi.spyOn(canvas, 'removeEventListener');
+  const event = new Event('webglcontextlost', { bubbles: true, cancelable: true });
+  fireEvent(canvas, event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(screen.getByText('Visualização do modelo indisponível.')).toBeTruthy();
+  expect(remove).toHaveBeenCalledWith('webglcontextlost', expect.any(Function), true);
+  view.unmount();
 });

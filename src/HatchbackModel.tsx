@@ -16,7 +16,7 @@ export function availableMappings(scene: Object3D, mappings: ModelMapping[] = mo
   });
 }
 
-function ModelPart({ source, offset, mode, visible, selected, reduced, onSelect, translucent = false }: { translucent?: boolean; source: Object3D; offset: Vector; mode: SceneMode; visible: boolean; selected: boolean; reduced: boolean; onSelect?: () => void }) {
+function ModelPart({ source, offset, mode, visible, selected, reduced, onSelect, intercept = false, translucent = false }: { intercept?: boolean; translucent?: boolean; source: Object3D; offset: Vector; mode: SceneMode; visible: boolean; selected: boolean; reduced: boolean; onSelect?: () => void }) {
   const group = useRef<Group>(null);
   const part = useMemo(() => {
     source.updateWorldMatrix(true, false);
@@ -49,22 +49,25 @@ function ModelPart({ source, offset, mode, visible, selected, reduced, onSelect,
     else group.current.position.lerp(target, 1 - Math.exp(-8 * delta));
     if (Math.abs(scale - (visible ? 1 : 0)) > 0.001 || group.current.position.distanceToSquared(target) > 0.000001) state.invalidate();
   });
-  return <group ref={group} onClick={onSelect ? event => { event.stopPropagation(); onSelect(); } : undefined}><primitive object={part} /></group>;
+  return <group ref={group} onClick={intercept ? event => { event.stopPropagation(); onSelect?.(); } : undefined}><primitive object={part} /></group>;
 }
 
-export function HatchbackModel({ scene, selected, mode, reduced, onSelect, controls, descriptor }: { descriptor: { mappings: ModelMapping[]; contextNodes: string[] }; scene: Object3D; selected: string | undefined; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; controls: React.RefObject<OrbitControlsImpl | null> }) {
+export function HatchbackModel({ scene, selected, mode, reduced, onSelect, controls, descriptor, resetKey }: { resetKey: number; descriptor: { mappings: ModelMapping[]; contextNodes: string[] }; scene: Object3D; selected: string | undefined; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; controls: React.RefObject<OrbitControlsImpl | null> }) {
   const { camera } = useThree();
   const mappings = useMemo(() => availableMappings(scene, descriptor.mappings), [scene, descriptor.mappings]);
   const previousMode = useRef<SceneMode | null>(null);
+  const previousReset = useRef(resetKey);
   const { size } = useThree();
   const previousSize = useRef({ width: size.width, height: size.height });
   useEffect(() => {
     if (!controls.current || !(camera instanceof PerspectiveCamera)) return;
     const changed = previousMode.current !== mode;
+    const reset = previousReset.current !== resetKey;
+    previousReset.current = resetKey;
     const resized = previousSize.current.width !== size.width || previousSize.current.height !== size.height;
     previousMode.current = mode;
     previousSize.current = { width: size.width, height: size.height };
-    if (mode !== 'isolated' && !changed && !(mode === 'exploded' && resized)) return;
+    if (mode !== 'isolated' && !changed && !reset && !(mode === 'exploded' && resized)) return;
     const bounds = new Box3();
     if (mode === 'isolated') {
       for (const mapping of mappings.filter(item => item.componentIds.includes(selected || ''))) {
@@ -93,7 +96,7 @@ export function HatchbackModel({ scene, selected, mode, reduced, onSelect, contr
     camera.position.copy(sphere.center).addScaledVector(direction, Math.max(distance, 0.45));
     controls.current.target.copy(sphere.center);
     controls.current.update();
-  }, [camera, controls, mappings, mode, scene, selected, size.width, size.height, descriptor.contextNodes]);
+  }, [camera, controls, mappings, mode, scene, selected, size.width, size.height, descriptor.contextNodes, resetKey]);
   return <>
     {descriptor.contextNodes.map(name => {
       const node = scene.getObjectByName(name);
@@ -104,7 +107,7 @@ export function HatchbackModel({ scene, selected, mode, reduced, onSelect, contr
       if (!node) return null;
       const isSelected = !!selected && mapping.componentIds.includes(selected);
       const id = mapping.componentIds.length === 1 ? mapping.componentIds[0] : undefined;
-      return <ModelPart key={mapping.node} source={node} offset={mapping.explosionOffset as Vector} mode={mode} visible={mode !== 'isolated' || isSelected} selected={isSelected} reduced={reduced} onSelect={id ? () => onSelect(id) : undefined} />;
+      return <ModelPart key={mapping.node} source={node} offset={mapping.explosionOffset as Vector} mode={mode} visible={mode !== 'isolated' || isSelected} selected={isSelected} reduced={reduced} intercept onSelect={id ? () => onSelect(id) : undefined} />;
     })}
   </>;
 }
