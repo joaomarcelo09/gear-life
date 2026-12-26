@@ -1,4 +1,4 @@
-import { Camera, Vector3 } from 'three';
+import { Camera, Spherical, Vector3 } from 'three';
 
 export type SceneMode = 'normal' | 'exploded' | 'isolated';
 export type Vector = [number, number, number];
@@ -37,4 +37,27 @@ export function resetCamera(camera: Camera, controls: { target: Vector3; update:
   controls.target.set(0, 0, 0);
   camera.lookAt(controls.target);
   controls.update();
+}
+
+export function transitionScale(current: number, visible: boolean, reduced: boolean, delta: number) {
+  const target = visible ? 1 : 0;
+  if (reduced) return target;
+  const next = current + (target - current) * (1 - Math.exp(-8 * delta));
+  return Math.abs(next - target) < 0.001 ? target : next;
+}
+
+export function moveCamera(camera: Camera, controls: { target: Vector3; update: () => unknown }, key: string) {
+  const offset = camera.position.clone().sub(controls.target);
+  const spherical = new Spherical().setFromVector3(offset);
+  if (key === 'ArrowLeft') spherical.theta -= 0.15;
+  else if (key === 'ArrowRight') spherical.theta += 0.15;
+  else if (key === 'ArrowUp') spherical.phi -= 0.15;
+  else if (key === 'ArrowDown') spherical.phi += 0.15;
+  else if (key === '+' || key === '=') spherical.radius = Math.max(3, spherical.radius * 0.9);
+  else if (key === '-') spherical.radius = Math.min(12, spherical.radius / 0.9);
+  else return false;
+  spherical.makeSafe();
+  camera.position.copy(controls.target).add(new Vector3().setFromSpherical(spherical));
+  controls.update();
+  return true;
 }

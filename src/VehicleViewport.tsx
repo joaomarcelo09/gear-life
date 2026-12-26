@@ -4,7 +4,7 @@ import { OrbitControls } from '@react-three/drei';
 import { Group, Vector3 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { Contracts, VehicleSummary } from './commands';
-import { assemblies, assemblyVisible, effectiveMode, mappedDefinition, resetCamera, targetPosition, type Assembly, type SceneMode, type Vector } from './vehicleScene';
+import { assemblies, assemblyVisible, effectiveMode, mappedDefinition, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
 
 type Components = Contracts['list_components'][1]['components'];
 type Props = { vehicle: VehicleSummary; components: Components; selected: string; onSelect: (id: string) => void };
@@ -16,17 +16,21 @@ class ViewportBoundary extends Component<{ children: ReactNode; onError: () => v
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-function Part({ assembly, mode, selected, reduced, onSelect }: { assembly: Assembly; mode: SceneMode; selected: boolean; reduced: boolean; onSelect: () => void }) {
+function Part({ assembly, mode, selected, visible, reduced, onSelect }: { assembly: Assembly; mode: SceneMode; selected: boolean; visible: boolean; reduced: boolean; onSelect: () => void }) {
   const group = useRef<Group>(null);
   const original = useRef<Vector>([...assembly.position]);
   useLayoutEffect(() => { if (group.current) original.current = group.current.position.toArray() as Vector; }, []);
   const target = targetPosition(original.current, assembly.offset, mode);
   useFrame((_, delta) => {
     if (!group.current) return;
+    const scale = transitionScale(group.current.scale.x, visible, reduced, delta);
+    group.current.scale.setScalar(scale);
+    group.current.visible = scale > 0;
     const destination = new Vector3(...target);
     if (reduced) group.current.position.copy(destination);
     else group.current.position.lerp(destination, 1 - Math.exp(-8 * delta));
   });
+  useLayoutEffect(() => { if (reduced && group.current) { group.current.scale.setScalar(visible ? 1 : 0); group.current.visible = visible; group.current.position.set(...target); } }, [reduced, visible, mode]);
   return <group ref={group} position={assembly.position}>
     <mesh onClick={event => { event.stopPropagation(); onSelect(); }} rotation={assembly.wheel ? [Math.PI / 2, 0, 0] : [0, 0, 0]}>
       {assembly.wheel ? <cylinderGeometry args={[assembly.size[0], assembly.size[1], assembly.size[2], 32]} /> : <boxGeometry args={assembly.size} />}
@@ -36,24 +40,37 @@ function Part({ assembly, mode, selected, reduced, onSelect }: { assembly: Assem
 }
 
 
-function Scene({ components, selected, mode, reduced, onSelect, resetKey }: { components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number }) {
+function Body({ visible, reduced }: { visible: boolean; reduced: boolean }) {
+  const group = useRef<Group>(null);
+  useLayoutEffect(() => { if (reduced && group.current) { group.current.scale.setScalar(visible ? 1 : 0); group.current.visible = visible; } }, [reduced, visible]);
+  useFrame((_, delta) => {
+    if (!group.current) return;
+    const scale = transitionScale(group.current.scale.x, visible, reduced, delta);
+    group.current.scale.setScalar(scale);
+    group.current.visible = scale > 0;
+  });
+  return <group ref={group}>
+    <mesh position={[0, 0.72, 0]}><boxGeometry args={[3.5, 0.65, 1.6]} /><meshStandardMaterial color="#599caa" transparent opacity={0.4} depthWrite={false} /></mesh>
+    <mesh position={[-0.55, 1.35, 0]}><boxGeometry args={[1.8, 0.7, 1.4]} /><meshStandardMaterial color="#8fc7cf" transparent opacity={0.38} depthWrite={false} /></mesh>
+  </group>;
+}
+
+function Scene({ components, selected, mode, reduced, onSelect, resetKey, keyboard }: { components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number } }) {
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
   const activeMode = effectiveMode(mode, selectedDefinition);
   const { camera } = useThree();
   const controls = useRef<OrbitControlsImpl>(null);
   useEffect(() => { if (controls.current) resetCamera(camera, controls.current); }, [camera, resetKey]);
+  useEffect(() => { if (controls.current && keyboard.key) moveCamera(camera, controls.current, keyboard.key); }, [camera, keyboard]);
   return <>
     <ambientLight intensity={1.1} /><directionalLight position={[4, 7, 5]} intensity={2.5} />
-    {activeMode !== 'isolated' && <group>
-      <mesh position={[0, 0.72, 0]}><boxGeometry args={[3.5, 0.65, 1.6]} /><meshStandardMaterial color="#599caa" transparent opacity={0.4} depthWrite={false} /></mesh>
-      <mesh position={[-0.55, 1.35, 0]}><boxGeometry args={[1.8, 0.7, 1.4]} /><meshStandardMaterial color="#8fc7cf" transparent opacity={0.38} depthWrite={false} /></mesh>
-    </group>}
+    <Body visible={activeMode !== 'isolated'} reduced={reduced} />
     {assemblies.map(assembly => {
       const entry = components.find(item => item.definition.componentDefinitionId === assembly.id);
-      if (!entry || !assemblyVisible(assembly.id, selectedDefinition, activeMode)) return null;
-      return <Part key={assembly.id} assembly={assembly} mode={activeMode} reduced={reduced} selected={selectedDefinition === assembly.id} onSelect={() => onSelect(entry.component.vehicleComponentId)} />;
+      if (!entry) return null;
+      return <Part key={assembly.id} assembly={assembly} mode={activeMode} visible={assemblyVisible(assembly.id, selectedDefinition, activeMode)} reduced={reduced} selected={selectedDefinition === assembly.id} onSelect={() => onSelect(entry.component.vehicleComponentId)} />;
     })}
-    <OrbitControls ref={controls} makeDefault enablePan={false} minDistance={3} maxDistance={12} />
+    <OrbitControls ref={controls} makeDefault enableDamping={false} enablePan={false} minDistance={3} maxDistance={12} />
   </>;
 }
 
@@ -61,6 +78,7 @@ export function VehicleViewport({ vehicle, components, selected, onSelect }: Pro
   const [mode, setMode] = useState<SceneMode>('normal');
   const [resetKey, setResetKey] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [keyboard, setKeyboard] = useState({ key: '', sequence: 0 });
   const [reduced, setReduced] = useState(false);
   const canvas = useRef<HTMLDivElement>(null);
   const supported = vehicle.vehicle.templateId === 'synthetic-fictional-template' && vehicle.vehicle.templateVersion === 4;
@@ -79,18 +97,25 @@ export function VehicleViewport({ vehicle, components, selected, onSelect }: Pro
   }, [supported, failed]);
   const unmapped = components.filter(entry => !supported || !mappedDefinition(entry.definition.componentDefinitionId));
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
+  const activeMode = effectiveMode(mode, selectedDefinition);
+  useLayoutEffect(() => { if (mode !== activeMode) setMode(activeMode); }, [mode, activeMode]);
   return <div className="workspace-viewport" role="region" aria-label="Visualização do veículo">
     <p>Ilustração fictícia e inexata, sem valor de referência técnica.</p>
     {supported && !failed ? <>
       <div className="viewport-controls" aria-label="Controles da visualização">
-        <button type="button" aria-pressed={mode === 'normal'} onClick={() => setMode('normal')}>Normal</button>
-        <button type="button" aria-pressed={mode === 'exploded'} onClick={() => setMode('exploded')}>Explodido</button>
-        <button type="button" aria-pressed={mode === 'isolated'} disabled={!mappedDefinition(selectedDefinition)} onClick={() => setMode('isolated')}>Isolar selecionado</button>
+        <button type="button" aria-pressed={activeMode === 'normal'} onClick={() => setMode('normal')}>Normal</button>
+        <button type="button" aria-pressed={activeMode === 'exploded'} onClick={() => setMode('exploded')}>Explodido</button>
+        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!mappedDefinition(selectedDefinition)} onClick={() => setMode('isolated')}>Isolar selecionado</button>
         <button type="button" onClick={() => { setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
       </div>
-      <p>Arraste para girar e use a roda do mouse para aproximar. Use a lista para selecionar pelo teclado.</p>
-      <div className="vehicle-canvas" ref={canvas}>
-        <ViewportBoundary onError={() => setFailed(true)}><Canvas camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Visualização do modelo indisponível.</p>}><Scene components={components} selected={selected} mode={mode} reduced={reduced} onSelect={onSelect} resetKey={resetKey} /></Canvas></ViewportBoundary>
+      <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>
+      <div className="vehicle-canvas" ref={canvas} tabIndex={0} role="group" aria-label="Controles de câmera da visualização" onKeyDown={event => {
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-'].includes(event.key)) {
+          event.preventDefault();
+          setKeyboard(value => ({ key: event.key, sequence: value.sequence + 1 }));
+        }
+      }}>
+        <ViewportBoundary onError={() => setFailed(true)}><Canvas camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Visualização do modelo indisponível.</p>}><Scene components={components} selected={selected} mode={mode} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} /></Canvas></ViewportBoundary>
       </div>
     </> : <><p>Visualização do modelo indisponível.</p><p>Use a lista para selecionar e registrar cuidados dos componentes.</p></>}
     {unmapped.length > 0 && <details><summary>Componentes sem representação ({unmapped.length})</summary><ul>{unmapped.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" onClick={() => onSelect(entry.component.vehicleComponentId)}>Selecionar sem representação: {entry.definition.displayName} · {entry.definition.position || 'Sem posição'}</button></li>)}</ul></details>}
