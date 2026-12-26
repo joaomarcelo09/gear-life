@@ -85,6 +85,11 @@ impl Repository {
         let mut actions = Vec::new();
         let mut affected = Vec::new();
         for input in &request.actions {
+            if let Some(measurement) = &input.measurement {
+                measurement
+                    .validate(input.r#type)
+                    .map_err(|_| StorageError::InvalidAction)?;
+            }
             let component: Option<(i64, String, String)> = transaction.query_row("SELECT v.snapshot_id, c.definition_id, v.usage_profile FROM vehicle_components c JOIN vehicles v ON v.id=c.vehicle_id AND v.snapshot_id=c.snapshot_id WHERE c.id=?1 AND v.id=?2", params![input.vehicle_component_id.0, request.vehicle_id.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
             let (snapshot, definition, profile) = component.ok_or(StorageError::InvalidAction)?;
             let data: Option<String> = transaction.query_row("SELECT data FROM catalog_rules WHERE snapshot_id=?1 AND component_id=?2 AND json_extract(data, '$.usageProfile')=?3", params![snapshot, definition, profile], |row| row.get(0)).optional()?;
@@ -103,7 +108,7 @@ impl Repository {
             }
             let action_id = id(&transaction)?;
             let action: MaintenanceAction = parse(
-                json!({"actionId":action_id,"eventId":event_id,"vehicleComponentId":input.vehicle_component_id,"type":input.r#type,"findings":input.findings,"baselinePrecision":input.baseline_precision.unwrap_or(BaselinePrecision::Unknown),"ruleId":rule.as_ref().map(|r| &r.rule_id),"ruleVersion":rule.as_ref().map(|r| r.version)}),
+                json!({"actionId":action_id,"eventId":event_id,"vehicleComponentId":input.vehicle_component_id,"type":input.r#type,"findings":input.findings,"measurement":input.measurement,"baselinePrecision":input.baseline_precision.unwrap_or(BaselinePrecision::Unknown),"ruleId":rule.as_ref().map(|r| &r.rule_id),"ruleVersion":rule.as_ref().map(|r| r.version)}),
             )?;
             let action_type = serde_json::to_value(input.r#type)
                 .map_err(|e| StorageError::Catalog(e.to_string()))?;
@@ -146,7 +151,7 @@ impl Repository {
                 .unwrap()
                 .to_owned()
         });
-        let mut statement = self.connection.prepare("SELECT e.data FROM maintenance_events e WHERE e.vehicle_id=?1 AND (?2 IS NULL OR e.service_date>=?2) AND (?3 IS NULL OR e.service_date<=?3) AND EXISTS (SELECT 1 FROM maintenance_actions a WHERE a.event_id=e.id AND (?4 IS NULL OR a.component_id=?4) AND (?5 IS NULL OR a.action_type=?5)) ORDER BY e.service_date DESC, e.km DESC, json_extract(e.data, '$.createdAt') DESC, e.id DESC")?;
+        let mut statement = self.connection.prepare("SELECT e.data FROM maintenance_events e WHERE e.vehicle_id=?1 AND (?2 IS NULL OR e.service_date>=?2) AND (?3 IS NULL OR e.service_date<=?3) AND EXISTS (SELECT 1 FROM maintenance_actions a WHERE a.event_id=e.id AND (?4 IS NULL OR a.component_id=?4) AND (?5 IS NULL OR a.action_type=?5)) ORDER BY e.service_date DESC, e.km DESC, e.rowid DESC")?;
         let rows = statement.query_map(
             params![
                 request.vehicle_id.0,

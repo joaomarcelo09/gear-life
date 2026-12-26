@@ -1,3 +1,4 @@
+import { compatibleMeasurements, MeasurementDetails } from './Measurement';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { commands, type Contracts, type VehicleSummary } from './commands';
 import { componentLabel, labels, positionLabel } from './CorrectionDetails';
@@ -63,6 +64,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
   const item = data?.components.find(entry => entry.component.vehicleComponentId === selected);
   const projection = data?.projections.find(entry => entry.vehicleComponentId === selected);
   const history = data?.history.filter(entry => entry.actions.some(action => action.vehicleComponentId === selected)) ?? [];
+  const measurements = [...history].reverse().flatMap(({ event, actions }) => actions.filter(action => action.vehicleComponentId === selected).map(action => ({ event, action })));
   function select(id: string) {
     if (id !== selected && dirty.current && !window.confirm('Descartar as alterações não salvas?')) return false;
     if (id !== selected) { dirty.current = false; onDirtyChange?.(false); setShowForm(false); }
@@ -129,7 +131,13 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
           {showForm && <div ref={form} onChangeCapture={() => { dirty.current = true; onDirtyChange?.(true); }} onClickCapture={event => { if ((event.target as HTMLElement).closest('button[type="button"]')) { dirty.current = true; onDirtyChange?.(true); } }}><MaintenanceEntry key={selected} vehicleId={vehicleId} components={data.components} busy={busy || refreshing} setBusy={setBusy} startWrite={startWrite} endWrite={endWrite} onSaved={() => { dirty.current = false; if (mounted.current) onDirtyChange?.(false); onCommitted?.(); return saved(); }} refreshVersion={version} initialComponentId={selected} autoFocus /></div>}
           {!stale && <>
           {projection ? <><ProjectionDetails projection={projection} /><p>Último serviço: {projection.latestService ? `${projection.latestService.serviceDate} · ${projection.latestService.km.toLocaleString('pt-BR')} km` : 'Não registrado'}</p></> : <p>Referência e projeção indisponíveis para este componente.</p>}
-          <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}</li>)}</ul></li>)}</ul>}
+          <h4>Medições em ordem cronológica</h4>
+          <ul>{measurements.filter(({ action }) => action.measurement).map(({ event, action }) => {
+            const index = measurements.findIndex(item => item.action.actionId === action.actionId);
+            const previous = measurements[index - 1];
+            return <li key={action.actionId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km <MeasurementDetails measurement={action.measurement} />{previous && compatibleMeasurements(previous.action.measurement, action.measurement) && <span>Comparável à medição anterior informada</span>}</li>;
+          })}</ul>
+          <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}<MeasurementDetails measurement={action.measurement} /></li>)}</ul></li>)}</ul>}
           </>}
         </>}
       </section>
