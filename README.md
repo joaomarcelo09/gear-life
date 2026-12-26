@@ -1,44 +1,48 @@
 # Gear Life
 
-A local-first Linux desktop shell for vehicle care. The initial screen works without vehicle records or catalog data.
+Gear Life is a local-first Linux desktop application for vehicle maintenance. Its production catalog currently has no verified vehicle templates, so an empty template list is expected. No research lead establishes exact fitment or service schedules. The separately stored, explicitly fictional demo is for exercising the application, not maintenance advice.
 
-## Prerequisites
+## Debian package
 
-Install Node.js 22.22.2+, 24.15.0+, or 26+ and npm, Rust and Cargo, and the Linux Tauri 2 native dependencies. On Debian or Ubuntu these include `libwebkit2gtk-4.1-dev`, `build-essential`, `curl`, `wget`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` and `pkg-config`. A graphical Linux session is required to launch the desktop window. Install system packages using your distribution's package manager.
+The supported release QA host is Debian 13.8 amd64 with a graphical session, Node.js 22.22.2+, 24.15.0+ or 26+, npm, Rust and Cargo. Install the Tauri 2 build dependencies and packaging tools:
 
-## Development
+```sh
+sudo apt update
+sudo apt install build-essential curl wget file pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+npm ci
+npm run tauri -- build --bundles deb
+```
 
-- `npm ci` installs the locked frontend dependencies.
-- `npm run dev` starts Vite at `http://localhost:1420`.
-- `npm run typecheck` checks TypeScript.
-- `npm test` runs frontend tests once.
-- `npm run build` checks TypeScript and builds the frontend into `dist/`.
-- `npm run tauri dev` builds and launches the desktop shell.
-- `cargo check --manifest-path src-tauri/Cargo.toml` checks the native host when Linux dependencies are installed.
+The package is created under `src-tauri/target/release/bundle/deb/`. On a compatible Debian host, inspect and install the specific resulting file:
 
-See [architecture](docs/architecture.md) for boundaries and local-only expectations.
+```sh
+dpkg-deb --info path/to/gear-life.deb
+dpkg-deb --contents path/to/gear-life.deb
+sudo apt install ./path/to/gear-life.deb
+gear-life
+```
 
-## M1 integration status
+Replace the example package path with the actual filename. The build needs dependency downloads; the installed application does not need a network connection. A graphical session, WebKitGTK 4.1 and GTK 3 are required; WebGL is needed for interactive 3D. A user trial built, installed and launched an earlier configuration offline on Debian 13.8 amd64; the tracked package and full native acceptance still require verification. No package signing, publishing or update service is configured.
 
-The desktop host initializes its database in the application data directory and retries initialization when the catalog is requested again. The current catalog schema contains only identifiers and has no verification or template details; therefore no entry can yet qualify as a verified template. The empty catalog is intentional until M2 adds verified snapshots.
+## Development and checks
 
-| Command | Scaffold behavior | Planned milestone |
-| --- | --- | --- |
-| `list_vehicle_templates` | Reads catalog metadata; returns no verified templates | M2 |
-| `create_vehicle`, `get_vehicle`, `list_components` | Validates requests; returns `NOT_IMPLEMENTED` | M3 |
-| `record_odometer`, `record_maintenance`, `list_maintenance_history`, `correct_record` | Validates requests; returns `NOT_IMPLEMENTED` | M3 |
-| `get_component_projection`, `get_vehicle_projections` | Validates requests; returns `NOT_IMPLEMENTED` | M4 |
+- `npm ci` installs locked frontend dependencies; `npm run dev` starts the local Vite development server.
+- `npm run typecheck`, `npm test` and `npm run build` check and build the frontend.
+- `npm run tauri -- dev -- -- --demo` starts the isolated fictional demo; the installed equivalent is `gear-life --demo`.
+- `cargo test --manifest-path src-tauri/src/domain/Cargo.toml`, `cargo test --manifest-path src-tauri/src/repositories/Cargo.toml`, and `cargo test --manifest-path src-tauri/Cargo.toml` run native suites. The repository `offline_acceptance` integration test uses temporary synthetic data.
 
-## Cópias de segurança
+Demo data is stored in `demonstracao/gear-life-demo.sqlite3` under the application data directory, separate from `gear-life.sqlite3`. Closing the application and removing only the demo directory resets it. Existing vehicles retain their pinned catalog snapshots; newer demo versions do not rewrite them. The production catalog remains empty until the documented evidence gates are met.
 
-Use **Exportar cópia** para escolher onde salvar uma cópia SQLite independente dos dados locais confirmados, incluindo todas as tabelas, histórico e configurações disponíveis. Arquivos existentes não são substituídos; escolha outro nome. A cópia de demonstração contém apenas os dados da demonstração. O arquivo pode conter informações pessoais e não é criptografado pelo aplicativo: guarde-o em local seguro e controle com quem o compartilha. A exportação não envia dados pela rede nem restaura cópias.
+## Offline acceptance checklist
 
-No Linux, o seletor usa GTK 3 e requer as bibliotecas GTK 3 e uma sessão gráfica funcional; não depende de portal de arquivos ou Zenity. Se o seletor não puder ser aberto, o aplicativo informa uma falha de seleção: verifique o ambiente gráfico e tente novamente. Cancelar o diálogo não cria uma cópia.
+On a clean supported graphical host, build and inspect the Debian package. Check that the installed file list contains the executable, desktop entry and icons; confirm the embedded frontend and original hatchback model by launching the installed demo; verify that `.team`, environment files, keys, personal databases, test fixtures and unlicensed assets are absent. The frontend, GLB, catalogs and migration SQL are embedded in the executable, rather than installed as loose files. The demo catalog is embedded for explicit opt-in use. Check the package metadata and resolve runtime dependencies before disconnecting the network.
 
-O seletor solicita até 800 × 600 pixels, limitados à área útil do monitor com uma margem de 16 pixels em cada lado. Se a área útil não estiver disponível, solicita 800 × 600. O tamanho mínimo imposto pelo GTK e o posicionamento controlado pelo gerenciador de janelas podem limitar o ajuste, especialmente em telas muito pequenas ou no Wayland.
+With networking disabled and a temporary `XDG_DATA_HOME` and `XDG_CONFIG_HOME`, launch `gear-life`. Confirm the production template list honestly reports unavailable and no vehicle can be created from an unverified template. Close it and launch `gear-life --demo` with the same isolated directories. Create a fictional vehicle and verify at least two components. Record a reading and a service with multiple actions, correct a record with a reason, and verify the history, audit and updated projections. Close and reopen the demo and verify persistence and the selected vehicle's pinned snapshot. Export a backup to a new path, reopen the copy independently and verify the records. Verify cancellation and an existing destination do not overwrite data.
 
-O seletor abre com tamanho inicial de 800 × 600; telas menores ou configurações de escala e tema podem exigir ajuste da janela pelo ambiente gráfico.
+In Explorer check assembled, exploded and isolated views, tree and mouse selection, camera reset, keyboard focus, reduced motion, and usable narrow layouts at 1024 × 720 and smaller. Check missing or corrupt model fallback and unavailable WebGL: component selection and maintenance must remain usable. Verify loading, empty and failure messages. Exercise missing or corrupt assets using an isolated development build; the installed GLB is embedded in the executable. Record the host, commands, package contents and each result; do not infer a pass from automated tests alone.
 
-Before claiming M1 complete, run the domain and repository tests using their independent manifests, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo check --manifest-path src-tauri/Cargo.toml`, `npm run typecheck`, `npm test`, and `npm run build`. In a provisioned graphical desktop, use an isolated application data directory, launch twice and verify the empty catalog persists. Also make the database inaccessible, verify the error and retry states, and confirm existing data remains intact. These desktop gates require a graphical environment and have not been verified in this worktree.
+## Backups and limitations
 
-Para abrir uma demonstração local e offline, execute `npm run tauri -- dev -- -- --demo` (ou `gear-life --demo` no aplicativo instalado). Ela usa dados fictícios em `demonstracao/gear-life-demo.sqlite3` dentro dos dados do aplicativo, separados da garagem de produção. Para reiniciar a demonstração, feche o aplicativo e remova somente essa pasta `demonstracao`. A disponibilidade dos modelos fictícios não representa verificação de aplicação veicular.
+Settings offers a local SQLite backup of committed database data, including vehicle history, catalog snapshots and corrections. The destination must not already exist. The unencrypted copy may contain personal information and must be protected; there is no restore command. Display and motion preferences are stored separately in WebView local storage and are not included in that SQLite backup. Demo exports contain demo database data only. GTK 3 and a working graphical session are required for the save dialog; cancellation creates no file.
+
+See [architecture](docs/architecture.md), [catalog evidence](catalog/uno-mille-2003-research.md) and [model provenance](assets/models/README.md).
