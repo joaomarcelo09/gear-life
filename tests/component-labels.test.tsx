@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { CorrectionEditor, CorrectionHistory } from '../src/CorrectionDetails';
+import { componentLabel, CorrectionEditor, CorrectionHistory } from '../src/CorrectionDetails';
 import { Projections } from '../src/Projections';
 import type { Contracts, VehicleSummary } from '../src/commands';
 
@@ -10,6 +10,29 @@ afterEach(() => { cleanup(); invoke.mockReset(); });
 
 const positions = ['Dianteira esquerda', 'Dianteira direita', 'Traseira esquerda', 'Traseira direita'];
 const components = positions.map((position, index) => ({ component: { vehicleComponentId: `wheel-${index}` }, definition: { displayName: 'Roda', position } })) as Contracts['list_components'][1]['components'];
+
+test('keeps positions distinct without repeating a position already in the name', () => {
+  ['FL', 'FR', 'RL', 'RR'].forEach((code, index) => {
+    const position = positions[index];
+    expect(componentLabel({ displayName: `Roda (aro) ${position.toLowerCase()}`, position: code })).toBe(`Roda (aro) ${position.toLowerCase()}`);
+    expect(componentLabel({ displayName: `Pneu ${index}`, position: code })).toBe(`Pneu ${index} · ${position}`);
+    expect(componentLabel({ displayName: 'Roda', position })).toBe(`Roda · ${position}`);
+  });
+  expect(componentLabel({ displayName: 'Roda dianteira esquerda', position: 'FR' })).toBe('Roda dianteira esquerda · Dianteira direita');
+  expect(componentLabel({ displayName: 'Filtro', position: null })).toBe('Filtro');
+  expect(componentLabel(undefined)).toBe('Componente indisponível');
+});
+
+test('uses the same rim labels in correction choices and history', () => {
+  const rims = components.map((item, index) => ({ ...item, definition: { ...item.definition, displayName: `Roda (aro) ${positions[index].toLowerCase()}`, position: ['FL', 'FR', 'RL', 'RR'][index] } }));
+  const audits = rims.map((item, index) => ({ auditId: `rim-audit-${index}`, entityType: 'MAINTENANCE_ACTION', priorRevision: 0, newRevision: 1, priorValues: { vehicleComponentId: item.component.vehicleComponentId }, newValues: {}, reason: 'ajuste', correctedAt: '2024-01-01' })) as Contracts['correction_records'][1]['audits'];
+  render(<><CorrectionEditor editing={{ entityType: 'MAINTENANCE_ACTION', entityId: 'a', expectedRevision: 0, values: { vehicleComponentId: 'wheel-0' } }} setEditing={() => {}} components={rims} reason="" setReason={() => {}} busy={false} onSubmit={() => {}} /><CorrectionHistory audits={audits} components={rims} /></>);
+  positions.forEach((position, index) => {
+    const label = `Roda (aro) ${position.toLowerCase()}`;
+    expect(within(screen.getByLabelText('Componente')).getByRole('option', { name: label }).getAttribute('value')).toBe(`wheel-${index}`);
+    expect(screen.getByText(`Componente: ${label}`)).toBeTruthy();
+  });
+});
 
 test('identifies wheel positions in correction choices and audit values without changing IDs', () => {
   const audits = positions.map((_, index) => ({ auditId: `audit-${index}`, entityType: 'MAINTENANCE_ACTION', priorRevision: 0, newRevision: 1, priorValues: { vehicleComponentId: `wheel-${index}` }, newValues: {}, reason: 'ajuste', correctedAt: '2024-01-01' })) as Contracts['correction_records'][1]['audits'];

@@ -16,7 +16,10 @@ export function positionLabel(position: string | null | undefined) {
 
 export function componentLabel(definition: { displayName: string; position?: string | null } | undefined) {
   if (!definition) return 'Componente indisponível';
-  return `${definition.displayName}${definition.position ? ` · ${positionLabel(definition.position)}` : ''}`;
+  if (!definition.position) return definition.displayName;
+  const position = positionLabel(definition.position);
+  if (definition.displayName.toLocaleLowerCase().endsWith(` ${position.toLocaleLowerCase()}`)) return definition.displayName;
+  return `${definition.displayName} · ${position}`;
 }
 
 function label(value: string): string {

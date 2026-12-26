@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { commands, type Contracts, type VehicleSummary } from './commands';
-import { labels, positionLabel } from './CorrectionDetails';
+import { componentLabel, labels, positionLabel } from './CorrectionDetails';
 import { MaintenanceEntry, formatCost } from './Maintenance';
 import { ProjectionDetails, formatProfile } from './Projections';
 import { VehicleViewport } from './VehicleViewport';
@@ -117,7 +117,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
         {filtered.length === 0 && <p>{data.components.length ? 'Nenhum componente encontrado.' : 'Nenhum componente disponível para este veículo.'}</p>}
         {groups.map(group => <section key={group.system}><h3>{group.system}</h3>
           {group.positions.map(position => <div key={position.name}><h4>{position.name}</h4><ul className="component-list">
-            {position.entries.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" ref={node => { buttons.current[entry.component.vehicleComponentId] = node; }} aria-pressed={selected === entry.component.vehicleComponentId} onKeyDown={event => navigate(event, entry.component.vehicleComponentId)} onClick={() => select(entry.component.vehicleComponentId)}>{entry.definition.displayName} · {position.name}{position.entries.filter(other => other.definition.displayName === entry.definition.displayName).length > 1 && ` · ${entry.component.vehicleComponentId}`}</button></li>)}
+            {position.entries.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" ref={node => { buttons.current[entry.component.vehicleComponentId] = node; }} aria-pressed={selected === entry.component.vehicleComponentId} onKeyDown={event => navigate(event, entry.component.vehicleComponentId)} onClick={() => select(entry.component.vehicleComponentId)}>{componentLabel(entry.definition)}{!entry.definition.position && ` · ${position.name}`}{position.entries.filter(other => other.definition.displayName === entry.definition.displayName).length > 1 && ` · ${entry.component.vehicleComponentId}`}</button></li>)}
           </ul></div>)}
         </section>)}
       </nav>
