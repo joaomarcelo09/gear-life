@@ -288,3 +288,68 @@ fn uno_demo_is_an_immutable_successor_without_rules() {
         ));
     }
 }
+
+#[test]
+fn expanded_uno_inventory_is_a_successor_without_rules() {
+    let next = Catalog::parse(include_str!("../../../fixtures/demo-v7.json")).unwrap();
+    for previous in [
+        include_str!("../../../fixtures/demo.json"),
+        include_str!("../../../fixtures/demo-v2.json"),
+        include_str!("../../../fixtures/demo-v3.json"),
+        include_str!("../../../fixtures/demo-v4.json"),
+        include_str!("../../../fixtures/demo-v5.json"),
+        include_str!("../../../fixtures/demo-v6.json"),
+    ] {
+        next.validate_successor(&Catalog::parse(previous).unwrap())
+            .unwrap();
+    }
+    let uno = TemplateId("synthetic-uno-mille-fire-2003".into());
+    assert!(next.production_eligible(&uno).is_err());
+    let components: Vec<_> = next
+        .components
+        .iter()
+        .filter(|item| item.definition.template_id == uno)
+        .collect();
+    assert_eq!(components.len(), 20);
+    let ids: std::collections::HashSet<_> = components
+        .iter()
+        .map(|item| &item.definition.component_definition_id)
+        .collect();
+    assert_eq!(ids.len(), 20);
+    let meshes: std::collections::HashSet<_> = components
+        .iter()
+        .flat_map(|item| &item.definition.mesh_ids)
+        .collect();
+    assert_eq!(meshes.len(), 18);
+    assert_eq!(
+        components
+            .iter()
+            .filter(|item| item.definition.mesh_ids.is_empty())
+            .count(),
+        2
+    );
+    for item in &components {
+        assert_eq!(item.definition.template_version.get(), 2);
+        assert!(!next
+            .rules
+            .iter()
+            .any(|rule| rule.component_definition_id == item.definition.component_definition_id));
+    }
+    for (tire, rim, position) in [
+        ("a", "fl", "FL"),
+        ("b", "fr", "FR"),
+        ("c", "rl", "RL"),
+        ("d", "rr", "RR"),
+    ] {
+        for id in [
+            format!("synthetic-uno-tire-{tire}"),
+            format!("synthetic-uno-rim-{rim}"),
+        ] {
+            let item = components
+                .iter()
+                .find(|item| item.definition.component_definition_id.0 == id)
+                .unwrap();
+            assert_eq!(item.definition.position.as_deref(), Some(position));
+        }
+    }
+}

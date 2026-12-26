@@ -84,7 +84,7 @@ impl Database {
             let mut opened = Repository::open(path).map_err(|_| storage())?;
             if self.demo {
                 opened
-                    .import_catalog(include_str!("../../fixtures/demo-v6.json"))
+                    .import_catalog(include_str!("../../fixtures/demo-v7.json"))
                     .map_err(|_| storage())?;
             }
             *repository = Some(opened);
@@ -751,9 +751,9 @@ mod tests {
                 .with_repository(|repository| {
                     let templates = repository.garage_templates(true).unwrap();
                     assert_eq!(templates.len(), 2);
-                    assert!(templates
-                        .iter()
-                        .any(|template| template.template_id.0 == "synthetic-uno-mille-fire-2003"));
+                    assert!(templates.iter().any(|template| template.template_id.0
+                        == "synthetic-uno-mille-fire-2003"
+                        && template.version.get() == 2));
                     assert!(repository.garage_templates(false).unwrap().is_empty());
                     Ok(())
                 })

@@ -288,3 +288,83 @@ fn uno_demo_upgrade_and_services_remain_isolated_after_restart() {
     assert!(production.list_vehicles().unwrap().is_empty());
     assert!(production.garage_templates(false).unwrap().is_empty());
 }
+
+#[test]
+fn expanded_uno_preserves_pinned_vehicles_and_isolates_services() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("demo.sqlite3");
+    let mut demo = Repository::open(&path).unwrap();
+    demo.import_catalog(include_str!("../../../fixtures/demo-v4.json"))
+        .unwrap();
+    let hatch4 = demo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":4,"nickname":"Hatch 4","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    demo.import_catalog(include_str!("../../../fixtures/demo-v5.json"))
+        .unwrap();
+    let hatch5 = demo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":5,"nickname":"Hatch 5","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    demo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    let old_uno = demo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Old Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let old: Vec<_> = [&hatch4, &hatch5, &old_uno]
+        .iter()
+        .map(|id| {
+            demo.list_components(&request::<ListComponentsRequest>(json!({"vehicleId":id})))
+                .unwrap()
+        })
+        .collect();
+    drop(demo);
+    let mut demo = Repository::open(&path).unwrap();
+    demo.import_catalog(include_str!("../../../fixtures/demo-v7.json"))
+        .unwrap();
+    let uno = demo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":2,"nickname":"New Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let components = demo
+        .list_components(&request::<ListComponentsRequest>(json!({"vehicleId":uno})))
+        .unwrap();
+    assert_eq!(components.len(), 20);
+    let steering = &components
+        .iter()
+        .find(|item| item.definition.component_definition_id.0 == "synthetic-uno-steering-gear")
+        .unwrap()
+        .component
+        .vehicle_component_id
+        .0;
+    let date = CivilDate::parse("2024-02-01").unwrap();
+    for item in &components {
+        let projection = demo
+            .component_projection(&item.component.vehicle_component_id.0, &date)
+            .unwrap();
+        assert!(projection.schedule_baseline.is_none());
+        assert!(projection.latest_service.is_none());
+        assert!(projection.reference.is_none());
+    }
+    demo.record_maintenance(&request(json!({"vehicleId":uno,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":steering,"type":"INSPECTION","findings":"Folga observada"}]}))).unwrap();
+    for item in &components {
+        let id = &item.component.vehicle_component_id.0;
+        let history = demo
+            .list_maintenance_history(&request::<ListMaintenanceHistoryRequest>(
+                json!({"vehicleId":uno,"componentId":id}),
+            ))
+            .unwrap();
+        assert_eq!(
+            history.totals.event_count,
+            if id == steering { 1 } else { 0 }
+        );
+        if id != steering {
+            let projection = demo.component_projection(id, &date).unwrap();
+            assert!(projection.latest_service.is_none());
+            assert!(projection.schedule_baseline.is_none());
+        }
+    }
+    drop(demo);
+    let mut demo = Repository::open(&path).unwrap();
+    demo.import_catalog(include_str!("../../../fixtures/demo-v7.json"))
+        .unwrap();
+    for (id, expected) in [&hatch4, &hatch5, &old_uno].iter().zip(old) {
+        let actual = demo
+            .list_components(&request::<ListComponentsRequest>(json!({"vehicleId":id})))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+    assert!(demo.garage_templates(false).unwrap().is_empty());
+}
