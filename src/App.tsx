@@ -1,3 +1,4 @@
+import { MeasurementDetails, measurementDraft, parseMeasurement, type MeasurementDraft } from './Measurement';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { usePreferences, type MotionPreference, type DisplayPreference } from './preferences';
 import { errorMessage } from './errors';
@@ -181,6 +182,13 @@ export default function App() {
       }
     }
     for (const key of ['notes', 'evidenceReference', 'findings', 'ruleId']) if (values[key] === '') values[key] = null;
+    if (editing.entityType === 'MAINTENANCE_ACTION') {
+      try {
+        const draft = Object.fromEntries(Object.entries(values).filter(([key]) => key.startsWith('measurement_')).map(([key, value]) => [key.slice(12), value])) as MeasurementDraft;
+        for (const key of Object.keys(values)) if (key.startsWith('measurement_')) delete values[key];
+        (values as Record<string, unknown>).measurement = parseMeasurement(draft);
+      } catch (error) { setMessage((error as Error).message); return; }
+    }
     if (historyDirty.current && !window.confirm('Descartar as alterações não salvas da manutenção após salvar a correção?')) return;
     if (!startWrite(readingVehicle)) return;
     setBusy(true);
@@ -400,10 +408,10 @@ export default function App() {
           <div onChangeCapture={() => { historyDirty.current = true; }} onClickCapture={event => { if ((event.target as HTMLElement).closest('button[type="button"]')) historyDirty.current = true; }}><MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy || writing.has(readingVehicle)} setBusy={setBusy} startWrite={() => startWrite(readingVehicle)} endWrite={() => endWrite(readingVehicle)} onSaved={vehicleId => { historyDirty.current = false; committed(vehicleId); return refreshAfterMaintenance(vehicleId); }} refreshVersion={refreshVersion} /></div>
           <h3>Leituras</h3>
           <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" disabled={busy} onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
-          <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}
+          <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event, actions}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}
             {event.notes && <p>Observações: {event.notes}</p>}{event.evidenceReference && <p>Comprovante: {event.evidenceReference}</p>}
             <button type="button" disabled={busy} onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
-            <ul>{records.actions.filter(item => item.action.eventId === event.eventId).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {componentLabel(components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition)} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>}{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />} <button type="button" disabled={busy} onClick={() => { if (!editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: action.ruleId, ruleVersion: action.ruleVersion })) return; if (action.fluidDetails) setEditing(current => current && ({ ...current, fluid: action.fluidDetails!, fluidDraft: fluidDraft(action.fluidDetails!) })); }}>Corrigir ação</button></li>)}</ul>
+            <ul>{records.actions.filter(item => actions.some(action => action.actionId === item.action.actionId)).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {componentLabel(components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition)} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />} <button type="button" disabled={busy} onClick={() => { if (!editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: action.ruleId, ruleVersion: action.ruleVersion, ...Object.fromEntries(Object.entries(measurementDraft(action.measurement)).map(([key, value]) => [`measurement_${key}`, value])) })) return; if (action.fluidDetails) setEditing(current => current && ({ ...current, fluid: action.fluidDetails!, fluidDraft: fluidDraft(action.fluidDetails!) })); }}>Corrigir ação</button></li>)}</ul>
           </li>)}</ul>}</HistoryFilters>
           {editing && message && <p ref={correctionError} tabIndex={-1} role="alert">{message}</p>}
           {editing && <div ref={correctionForm} onChangeCapture={() => { correctionDirty.current = true; }}><CorrectionEditor editing={editing} setEditing={value => { if (!value) correctionDirty.current = false; setEditing(value); }} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} /></div>}

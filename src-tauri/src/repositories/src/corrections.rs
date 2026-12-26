@@ -117,7 +117,7 @@ fn audit_values(kind: &str, data: &Value) -> Value {
         }
         "USER_REFERENCE" => json!({"lifespanKm":data["lifespanKm"]}),
         _ => {
-            json!({"vehicleComponentId":data["vehicleComponentId"],"type":data["type"],"findings":data["findings"],"baselinePrecision":data["baselinePrecision"],"ruleId":data["ruleId"],"ruleVersion":data["ruleVersion"],"fluidDetails":data["fluidDetails"]})
+            json!({"vehicleComponentId":data["vehicleComponentId"],"type":data["type"],"findings":data["findings"],"measurement":data["measurement"],"baselinePrecision":data["baselinePrecision"],"ruleId":data["ruleId"],"ruleVersion":data["ruleVersion"],"fluidDetails":data["fluidDetails"]})
         }
     }
 }
@@ -188,6 +188,7 @@ fn update_action(
         vehicle_component_id: effective.vehicle_component_id.clone(),
         r#type: effective.r#type,
         findings: effective.findings.clone(),
+        measurement: None,
         fluid_details: effective.fluid_details.as_deref().cloned(),
         baseline_precision: Some(effective.baseline_precision),
         rule_id: effective.rule_id.clone(),
@@ -200,6 +201,15 @@ fn update_action(
     if effective.fluid_details.is_some() {
         replacement["fluidDetails"] = data["fluidDetails"].clone();
     }
+    let measurement: Option<gear_life_domain::Measurement> =
+        serde_json::from_value(data["measurement"].clone())
+            .map_err(|_| StorageError::InvalidAction)?;
+    if let Some(measurement) = &measurement {
+        measurement
+            .validate(value.r#type)
+            .map_err(|_| StorageError::InvalidAction)?;
+    }
+    replacement["measurement"] = data["measurement"].clone();
     replacement["ruleId"] = json!(rule.as_ref().map(|rule| &rule.rule_id));
     replacement["ruleVersion"] = json!(rule.as_ref().map(|rule| rule.version));
     data["ruleId"] = replacement["ruleId"].clone();

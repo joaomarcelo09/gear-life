@@ -1,11 +1,12 @@
 import { adaptFluid, blankFluid, FluidFields, type FluidDraft } from './FluidFields';
 import type { FluidDetails, ActionType } from './commands';
+import { measurementLabels, type MeasurementDraft } from './Measurement';
 import type { FormEvent } from 'react';
 import type { Contracts, EntityType } from './commands';
 
 type Components = Contracts['list_components'][1]['components'];
 type Audit = Contracts['correction_records'][1]['audits'][number];
-type Field = 'readingDate' | 'serviceDate' | 'km' | 'costCents' | 'notes' | 'evidenceReference' | 'vehicleComponentId' | 'type' | 'findings' | 'baselinePrecision' | 'ruleId' | 'ruleVersion';
+type Field = `measurement_${keyof MeasurementDraft}` | 'readingDate' | 'serviceDate' | 'km' | 'costCents' | 'notes' | 'evidenceReference' | 'vehicleComponentId' | 'type' | 'findings' | 'baselinePrecision' | 'ruleId' | 'ruleVersion';
 export type Editor = { entityType: EntityType; entityId: string; expectedRevision: number; values: Partial<Record<Field, string>>; fluid?: FluidDetails; fluidDraft?: FluidDraft };
 
 export const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', FLUID_TOP_UP: 'Complemento de líquido', FLUID_EXISTING_FILL: 'Conteúdo existente observado', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
@@ -28,11 +29,17 @@ function label(value: string): string {
   return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value;
 }
 
+function auditValue(value: unknown): string {
+  if (value == null || value === '') return 'Não informado';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
 function AuditValues({ values, components }: { values: unknown; components: Components }) {
   if (!values || typeof values !== 'object') return null;
   return <ul>{Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
     if (key === 'fluidDetails' && value && typeof value === 'object') return <li key={key}>Detalhes do líquido: <FluidDisplay details={value as FluidDetails} /></li>;
-    let display = value == null || value === '' ? 'Não informado' : String(value);
+    let display = auditValue(value);
     if (key === 'vehicleComponentId') display = componentLabel(components.find(item => item.component.vehicleComponentId === value)?.definition);
     if (key === 'type' || key === 'baselinePrecision') display = label(display);
     return <li key={key}>{label(key)}: {display}</li>;
@@ -60,7 +67,7 @@ export function CorrectionHistory({ audits, components, baselines = [], userRefe
   </li>)}</ul>}</>;
 }
 
-const fieldLabels: Record<Field, string> = { readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos (vazio para não informado)', notes: 'Observações', evidenceReference: 'Referência do comprovante', vehicleComponentId: 'Componente', type: 'Tipo de ação', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
+const fieldLabels: Record<string, string> = { readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos (vazio para não informado)', notes: 'Observações', evidenceReference: 'Referência do comprovante', vehicleComponentId: 'Componente', type: 'Tipo de ação', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
 
 export function CorrectionEditor({ editing, setEditing, components, reason, setReason, busy, onSubmit }: { editing: Editor; setEditing: (value: Editor | null) => void; components: Components; reason: string; setReason: (value: string) => void; busy: boolean; onSubmit: (event: FormEvent) => void }) {
   function update(key: Field, value: string) {
@@ -98,7 +105,7 @@ export function CorrectionEditor({ editing, setEditing, components, reason, setR
     return <input value={value} type={key.endsWith('Date') ? 'date' : 'text'} required={['readingDate', 'serviceDate', 'km'].includes(key)} onChange={e => update(key, e.target.value)} />;
   }
   return <form onSubmit={onSubmit}><h3>Corrigir registro</h3><fieldset disabled={busy}>
-    {(Object.entries(editing.values) as [Field, string][]).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => <label key={key}>{fieldLabels[key]}{field(key, value)}</label>)}
+    {(Object.entries(editing.values) as [Field, string][]).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => <label key={key}>{fieldLabels[key] ?? measurementLabels[key.slice(12) as keyof MeasurementDraft]}{field(key, value)}</label>)}
     {editing.fluidDraft && ['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(editing.values.type ?? '') && components.some(item => item.component.vehicleComponentId === editing.values.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant') && <FluidFields type={editing.values.type as ActionType} draft={editing.fluidDraft} onChange={value => setEditing({ ...editing, fluidDraft: { ...editing.fluidDraft!, ...value } })} />}
     <label>Motivo da correção<input required value={reason} onChange={e => setReason(e.target.value)} /></label>
     <button disabled={busy}>Salvar correção</button><button type="button" disabled={busy} onClick={() => setEditing(null)}>Cancelar</button>

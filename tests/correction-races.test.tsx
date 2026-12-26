@@ -328,7 +328,7 @@ test('history shows service details and Brazilian currency without editing', asy
   const original = invoke.getMockImplementation()!;
   invoke.mockImplementation((name: string, p: any) => {
     if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Exemplo' } }] });
-    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: 123456, notes: 'nota', evidenceReference: 'recibo', revision: 0 }, actions: [{ vehicleComponentId: 'c', type: 'INSPECTION' }] }] });
+    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: 123456, notes: 'nota', evidenceReference: 'recibo', revision: 0 }, actions: [{ actionId: 'a', eventId: 'e', vehicleComponentId: 'c', type: 'INSPECTION', findings: 'observado', baselinePrecision: 'EXACT', ruleId: null, ruleVersion: null }] }] });
     return original(name, p);
   });
   fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
@@ -337,6 +337,10 @@ test('history shows service details and Brazilian currency without editing', asy
   expect(screen.getByText(/Constatações: observado/)).toBeTruthy();
   expect(screen.getByText(/Precisão: Exata/)).toBeTruthy();
   expect(screen.getAllByText(/1\.234,56/).length).toBeGreaterThan(0);
+  fireEvent.change(screen.getByLabelText('Filtrar tipo'), { target: { value: 'REPAIR' } });
+  expect(screen.queryByText(/Constatações: observado/)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Filtrar tipo'), { target: { value: 'INSPECTION' } });
+  expect(screen.getByText(/Constatações: observado/)).toBeTruthy();
 });
 
 
