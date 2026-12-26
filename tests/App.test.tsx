@@ -11,7 +11,8 @@ afterEach(cleanup);
 test('shows backup metadata, cancellation and actionable failures', async () => {
   invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
   render(<App />);
-  const button = await screen.findByRole('button', { name: 'Exportar cópia' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Configurações' }));
+  const button = screen.getByRole('button', { name: 'Exportar cópia' });
   invoke.mockResolvedValueOnce({ destination: '/chosen/backup.sqlite3', schemaVersion: 4, exportedAt: '2026-01-01T00:00:00Z' });
   fireEvent.click(button);
   expect(await screen.findByText(/\/chosen\/backup.sqlite3 · versão 4/)).toBeTruthy();
@@ -20,7 +21,7 @@ test('shows backup metadata, cancellation and actionable failures', async () => 
   expect(await screen.findByText('Exportação cancelada.')).toBeTruthy();
   invoke.mockRejectedValueOnce({ message: 'Escolha outro nome ou local.' });
   fireEvent.click(button);
-  expect(await screen.findByText('Escolha outro nome ou local.')).toBeTruthy();
+  expect(await screen.findByText('Não foi possível exportar a cópia. Verifique o local e tente novamente.')).toBeTruthy();
 });
 
 test('renders an empty catalog after initialization', async () => {
@@ -49,7 +50,7 @@ test('creates a fictional vehicle and records a reading', async () => {
     return Promise.reject();
   });
   render(<App />);
-  expect(await screen.findByText(/dados fictícios/)).toBeTruthy();
+  expect(await screen.findByText(/Demonstração: dados fictícios/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Modelo'), { target: { value: '0' } });
   fireEvent.change(screen.getByLabelText('Perfil de uso'), { target: { value: 'NORMAL' } });
   fireEvent.change(screen.getByLabelText('Apelido'), { target: { value: 'Meu carro' } });
@@ -66,6 +67,7 @@ test('creates a fictional vehicle and records a reading', async () => {
 });
 
 test('clears reading drafts when switching vehicles or cancelling', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   const template = { templateId: 'fictional', version: 1, make: 'Fictício', model: 'Demonstração', modelYear: 2000, engine: 'Motor', body: 'Carroceria', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'DRAFT' };
   const makeVehicle = (vehicleId: string, nickname: string) => ({ vehicle: { vehicleId, nickname, templateId: 'fictional', templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } });
   invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: true } : name === 'list_vehicles' ? { vehicles: [makeVehicle('v1', 'Primeiro'), makeVehicle('v2', 'Segundo')] } : { templates: [] }));
@@ -85,6 +87,7 @@ test('clears reading drafts when switching vehicles or cancelling', async () => 
   const reopenedForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
   expect((reopenedForm.getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('');
   expect((reopenedForm.getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('');
+  vi.restoreAllMocks();
 });
 
 test('distinguishes production templates and shows the full selected identity', async () => {
@@ -97,4 +100,65 @@ test('distinguishes production templates and shows the full selected identity', 
   expect(screen.getByRole('option', { name: /Motor B · Hatch · Argentina/ })).toBeTruthy();
   fireEvent.change(select, { target: { value: '1' } });
   expect(screen.getByText('Marca Modelo 2020 · Padrão · Motor B · Hatch · Argentina', { selector: 'p' })).toBeTruthy();
+});
+
+
+test('persists local display and motion preferences across restart', async () => {
+  localStorage.clear();
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
+  const app = render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Configurações' }));
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Configurações' }));
+  fireEvent.change(screen.getByLabelText('Movimento'), { target: { value: 'reduce' } });
+  fireEvent.change(screen.getByLabelText('Espaçamento'), { target: { value: 'compact' } });
+  expect(document.querySelector('main')?.getAttribute('data-reduced-motion')).toBe('true');
+  app.unmount();
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Configurações' }));
+  expect((screen.getByLabelText('Movimento') as HTMLSelectElement).value).toBe('reduce');
+  expect((screen.getByLabelText('Espaçamento') as HTMLSelectElement).value).toBe('compact');
+  localStorage.clear();
+});
+
+test('explains the isolated demo in an empty garage', async () => {
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
+  render(<App />);
+  expect(await screen.findByText('gear-life --demo')).toBeTruthy();
+});
+
+test('follows system reduced motion by default', async () => {
+  localStorage.clear();
+  const original = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }) });
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
+  render(<App />);
+  await screen.findByRole('button', { name: 'Configurações' });
+  expect(document.querySelector('main')?.getAttribute('data-reduced-motion')).toBe('true');
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: original });
+});
+
+test.each([
+  ['BACKUP_EXISTS', 'O arquivo já existe. Escolha outro nome ou local.'],
+  ['BACKUP_BUSY', 'Conclua as alterações pendentes e tente novamente.'],
+  ['BACKUP_DESTINATION', 'Não foi possível gravar no local escolhido. Verifique o acesso e o espaço disponível.'],
+  ['BACKUP_INVALID', 'Não foi possível criar ou validar a cópia. Tente novamente.'],
+  ['BACKUP_PICKER', 'Não foi possível abrir o seletor de arquivos. Verifique o ambiente gráfico e tente novamente.'],
+])('offers recovery guidance for %s', async (code, guidance) => {
+  invoke.mockImplementation((name: string) => name === 'export_backup' ? Promise.reject({ code }) : Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [] }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Configurações' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Exportar cópia' }));
+  expect(await screen.findByText(guidance)).toBeTruthy();
+});
+
+test('rejects empty registration without issuing a create command', async () => {
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: false } : name === 'list_vehicles' ? { vehicles: [] } : { templates: [{ templateId: 't', version: 1, make: 'A', model: 'B', modelYear: 2020, variant: 'C', engine: 'D', body: 'E', market: 'BR' }] }));
+  render(<App />);
+  const form = (await screen.findByRole('button', { name: 'Adicionar veículo' })).closest('form')!;
+  fireEvent.submit(form);
+  expect(screen.getByRole('alert').textContent).toContain('Informe um modelo');
+  expect(invoke.mock.calls.some(([name]) => name === 'create_vehicle')).toBe(false);
+  fireEvent.change(within(form).getByLabelText('Modelo'), { target: { value: '0' } });
+  fireEvent.submit(form);
+  expect(invoke.mock.calls.some(([name]) => name === 'create_vehicle')).toBe(false);
 });

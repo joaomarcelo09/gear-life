@@ -1,3 +1,4 @@
+import { errorMessage } from './errors';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { commands, type ActionType, type Contracts, type Precision } from './commands';
 import { labels } from './CorrectionDetails';
@@ -40,7 +41,7 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
       await commands.recordMaintenance({ vehicleId, serviceDate: date, kilometres: Number(km), costCents: cents, notes: notes.trim() || null, evidenceReference: evidence.trim() || null, actions: actions.map(action => ({ ...action, findings: action.findings.trim() || null })) });
     } catch (err) {
       const issue = err as { code?: string; field?: string };
-      setError(issue.code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : `Não foi possível salvar. Confira ${issue.field ? labels[issue.field] ?? issue.field : 'os campos'} e tente novamente.`);
+      setError(errorMessage(err, `Não foi possível salvar. Confira ${issue.field ? labels[issue.field] ?? 'os campos' : 'os campos'} e tente novamente.`));
       setBusy(false);
       endWrite?.();
       return;

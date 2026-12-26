@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ProjectionDetails, Projections } from '../src/Projections';
 import type { Projection, VehicleSummary } from '../src/commands';
@@ -16,7 +16,8 @@ test.each([['UNKNOWN', 'Desconhecido'], ['ESTIMATED', 'Estimado'], ['TRACKED', '
 
 test.each([['UNKNOWN', 'Desconhecido'], ['NOT_DUE', 'Ainda não atingido'], ['DUE_SOON', 'Próximo da referência'], ['DUE', 'Referência atingida'], ['OVERDUE', 'Referência ultrapassada'], ['INSPECTION_REQUIRED', 'Inspeção indicada']] as const)('renders schedule state %s', (state, label) => {
   render(<ProjectionDetails projection={{ ...base, scheduleState: state }} />);
-  expect(screen.getByText(new RegExp(`Situação: ${label}`))).toBeTruthy();
+  const status = screen.getByText(new RegExp(`Situação: ${label}`));
+  expect(status.className).toBe(`schedule-${state.toLowerCase()}`);
 });
 
 test('shows unknown, partial, stale and actual overdue progress with a clamped bar', () => {
@@ -57,6 +58,7 @@ test('submits an approximate declaration for the selected vehicle component', as
   fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('declare_baseline', { request: { vehicleComponentId: 'c', purpose: 'SERVICE', date: null, km: 200, precision: 'APPROXIMATE' } }));
+  expect(await screen.findByText('Premissa salva.')).toBeTruthy();
 });
 
 test('shows theoretical wording and saves an explicit lifespan assumption', async () => {
@@ -228,4 +230,69 @@ test('a failed refresh after a declaration offers a retry without showing stale 
   expect(screen.queryByText('Progresso da referência: 20%')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
   expect(await screen.findByText('Progresso da referência: 40%')).toBeTruthy();
+});
+
+test('keeps other reference drafts when a declaration refreshes the projections', async () => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL' } } as VehicleSummary;
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'get_vehicle_projections' ? { projections: [base] } : name === 'correction_records' ? { baselines: [] } : { components: [] }));
+  const onDirtyChange = vi.fn();
+  render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} onDirtyChange={onDirtyChange} />);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  fireEvent.change(screen.getByLabelText('Vida útil estimada em km'), { target: { value: '10000' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
+  await screen.findByText('Premissa salva.');
+  await waitFor(() => expect(screen.getByText('Declarar premissas do usuário')).toBeTruthy());
+  fireEvent.click(screen.getByText('Declarar premissas do usuário'));
+  expect((screen.getByLabelText('Vida útil estimada em km') as HTMLInputElement).value).toBe('10000');
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+});
+
+
+test.each([
+  ['baseline', false, 'Salvar referência aproximada'], ['lifespan', false, 'Salvar vida útil'], ['baseline correction', false, 'Corrigir referência aproximada'], ['lifespan correction', false, 'Corrigir vida útil'],
+  ['baseline', true, 'Salvar referência aproximada'], ['lifespan', true, 'Salvar vida útil'], ['baseline correction', true, 'Corrigir referência aproximada'], ['lifespan correction', true, 'Corrigir vida útil'],
+] as const)('preserves a newer %s draft after a sibling refresh when the pending write rejects: %s', async (kind, reject, buttonLabel) => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL' } } as VehicleSummary;
+  const baseline = { baselineId: 'baseline-a', vehicleComponentId: 'a', purpose: 'SERVICE', date: null, km: 100, precision: 'APPROXIMATE', origin: 'USER_DECLARATION', createdAt: '2024-01-01', revision: 0 };
+  const reference = { referenceId: 'reference-a', vehicleComponentId: 'a', lifespanKm: 100, createdAt: '2024-01-01', revision: 0 };
+  const isBaseline = kind.startsWith('baseline');
+  const correction = kind.endsWith('correction');
+  let settle: (error?: Error) => void = () => {};
+  invoke.mockImplementation((name: string, args: { request?: { vehicleComponentId?: string; entityId?: string } }) => {
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [{ ...base, vehicleComponentId: 'a', userReference: !isBaseline && correction ? reference : null }, { ...base, vehicleComponentId: 'b' }] });
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'a' }, definition: { displayName: 'A' } }, { component: { vehicleComponentId: 'b' }, definition: { displayName: 'B' } }] });
+    if (name === 'correction_records') return Promise.resolve({ baselines: isBaseline && correction ? [baseline] : [] });
+    if ((args?.request?.vehicleComponentId === 'a' || args?.request?.entityId === 'baseline-a' || args?.request?.entityId === 'reference-a') && ['declare_baseline', 'set_user_reference', 'correct_record'].includes(name)) return new Promise<void>((resolve, fail) => { settle = error => error ? fail(error) : resolve(); });
+    return Promise.resolve({});
+  });
+  const dirty = vi.fn();
+  const { rerender } = render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} onDirtyChange={dirty} />);
+  const article = (name: string) => screen.getByRole('heading', { name }).closest('article')!;
+  await screen.findByRole('heading', { name: 'A' });
+  fireEvent.click(within(article('A')).getByText('Declarar premissas do usuário'));
+  const getForm = () => {
+    const section = within(article('A'));
+    const button = section.getByRole('button', { name: buttonLabel });
+    return within(button.closest('form')!);
+  };
+  const valueLabel = isBaseline ? 'Quilometragem aproximada' : 'Vida útil estimada em km';
+  fireEvent.change(getForm().getByLabelText(valueLabel), { target: { value: '5555' } });
+  if (correction) fireEvent.change(getForm().getByLabelText(/Motivo da correção/), { target: { value: 'primeiro motivo' } });
+  fireEvent.submit(getForm().getByRole('button').closest('form')!);
+  fireEvent.click(within(article('B')).getByText('Declarar premissas do usuário'));
+  fireEvent.change(within(article('B')).getByLabelText('Quilometragem aproximada'), { target: { value: '5511' } });
+  fireEvent.click(within(article('B')).getByRole('button', { name: 'Salvar referência aproximada' }));
+  await screen.findByText('Premissa salva.');
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'A' })).toBeTruthy());
+  fireEvent.click(within(article('A')).getByText('Declarar premissas do usuário'));
+  fireEvent.change(getForm().getByLabelText(valueLabel), { target: { value: '9393' } });
+  if (correction) fireEvent.change(getForm().getByLabelText(/Motivo da correção/), { target: { value: 'novo motivo' } });
+  await act(async () => { settle(reject ? new Error('offline') : undefined); });
+  rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} onDirtyChange={dirty} refreshVersion={1} />);
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'A' })).toBeTruthy());
+  fireEvent.click(within(article('A')).getByText('Declarar premissas do usuário'));
+  expect((getForm().getByLabelText(valueLabel) as HTMLInputElement).value).toBe('9393');
+  if (correction) expect((getForm().getByLabelText(/Motivo da correção/) as HTMLInputElement).value).toBe('novo motivo');
+  expect(dirty).toHaveBeenLastCalledWith(true);
 });

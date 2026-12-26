@@ -8,6 +8,11 @@ export type Editor = { entityType: EntityType; entityId: string; expectedRevisio
 
 export const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
 
+export function componentLabel(definition: { displayName: string; position?: string | null } | undefined) {
+  if (!definition) return 'Componente indisponível';
+  return `${definition.displayName}${definition.position ? ` · ${definition.position}` : ''}`;
+}
+
 function label(value: string): string {
   return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value;
 }
@@ -16,15 +21,22 @@ function AuditValues({ values, components }: { values: unknown; components: Comp
   if (!values || typeof values !== 'object') return null;
   return <ul>{Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
     let display = value == null || value === '' ? 'Não informado' : String(value);
-    if (key === 'vehicleComponentId') display = components.find(item => item.component.vehicleComponentId === value)?.definition.displayName ?? 'Componente indisponível';
+    if (key === 'vehicleComponentId') display = componentLabel(components.find(item => item.component.vehicleComponentId === value)?.definition);
     if (key === 'type' || key === 'baselinePrecision') display = label(display);
     return <li key={key}>{label(key)}: {display}</li>;
   })}</ul>;
 }
 
-export function CorrectionHistory({ audits, components }: { audits: Audit[]; components: Components }) {
+export function CorrectionHistory({ audits, components, baselines = [], userReferences = [] }: { audits: Audit[]; components: Components; baselines?: Contracts['correction_records'][1]['baselines']; userReferences?: Contracts['correction_records'][1]['userReferences'] }) {
+  function auditComponent(audit: Audit) {
+    let componentId: string | undefined;
+    if (audit.entityType === 'BASELINE_DECLARATION') componentId = baselines.find(baseline => baseline.baselineId === audit.entityId)?.vehicleComponentId;
+    if (audit.entityType === 'USER_REFERENCE') componentId = userReferences.find(reference => reference.referenceId === audit.entityId)?.vehicleComponentId;
+    return componentLabel(components.find(item => item.component.vehicleComponentId === componentId)?.definition);
+  }
   return <><h3>Histórico de correções</h3>{audits.length === 0 ? <p>Nenhuma correção registrada.</p> : <ul>{audits.map(audit => <li key={audit.auditId}>
     <p>{audit.correctedAt} · {label(audit.entityType)} · revisão {audit.priorRevision} → {audit.newRevision}</p>
+    {(audit.entityType === 'BASELINE_DECLARATION' || audit.entityType === 'USER_REFERENCE') && <p>Componente: {auditComponent(audit)}</p>}
     <p>Motivo: {audit.reason}</p><p>Antes:</p><AuditValues values={audit.priorValues} components={components} />
     <p>Depois:</p><AuditValues values={audit.newValues} components={components} />
   </li>)}</ul>}</>;
@@ -38,7 +50,7 @@ export function CorrectionEditor({ editing, setEditing, components, reason, setR
   }
   function field(key: Field, value: string) {
     if (key === 'vehicleComponentId') {
-      return <select value={value} onChange={e => update(key, e.target.value)}>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select>;
+      return <select value={value} onChange={e => update(key, e.target.value)}>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{componentLabel(item.definition)}</option>)}</select>;
     }
     if (key === 'type' || key === 'baselinePrecision') {
       const options = key === 'type' ? ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAIR', 'LUBRICATION'] : ['EXACT', 'APPROXIMATE', 'UNKNOWN'];

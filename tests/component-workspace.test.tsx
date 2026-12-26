@@ -156,3 +156,20 @@ test.each(['reading', 'correction'])('external %s completion reloads an open wor
   await act(async () => { finish(projections); await pending; });
   expect(await screen.findByText('Nenhuma manutenção registrada.')).toBeTruthy();
 });
+
+test('details route focuses the selected component and switching protects a draft', async () => {
+  vi.spyOn(commands, 'listComponents').mockResolvedValue({ components });
+  vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue({ projections: [], counts: vehicle.componentCounts });
+  vi.spyOn(commands, 'listMaintenanceHistory').mockResolvedValue({ entries: [], totals: { eventCount: 0, costCents: 0, eventsWithCost: 0 } });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<ComponentWorkspace vehicle={vehicle} onClose={() => {}} onSaved={async () => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Roda · Esquerda' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Ir para detalhes de Roda' }));
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Detalhes do componente' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  fireEvent.change(screen.getByLabelText('Observações'), { target: { value: 'rascunho' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Roda · Direita' }));
+  expect(confirm).toHaveBeenCalled();
+  expect((screen.getByLabelText('Observações') as HTMLTextAreaElement).value).toBe('rascunho');
+  expect(screen.getByRole('button', { name: 'Roda · Esquerda' }).getAttribute('aria-pressed')).toBe('true');
+});

@@ -10,7 +10,7 @@ import type { Contracts, VehicleSummary } from './commands';
 import { assemblies, hatchbackAssemblies, assemblyVisible, effectiveMode, mappedDefinition, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
 
 type Components = Contracts['list_components'][1]['components'];
-type Props = { vehicle: VehicleSummary; components: Components; selected: string; onSelect: (id: string) => void };
+type Props = { vehicle: VehicleSummary; components: Components; selected: string; onSelect: (id: string) => void; reduced?: boolean };
 
 class ViewportBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -24,7 +24,7 @@ function Part({ assembly, mode, selected, visible, reduced, onSelect }: { assemb
   const original = useRef<Vector>([...assembly.position]);
   useLayoutEffect(() => { if (group.current) original.current = group.current.position.toArray() as Vector; }, []);
   const target = targetPosition(original.current, assembly.offset, mode);
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     if (!group.current) return;
     const scale = transitionScale(group.current.scale.x, visible, reduced, delta);
     group.current.scale.setScalar(scale);
@@ -32,6 +32,7 @@ function Part({ assembly, mode, selected, visible, reduced, onSelect }: { assemb
     const destination = new Vector3(...target);
     if (reduced) group.current.position.copy(destination);
     else group.current.position.lerp(destination, 1 - Math.exp(-8 * delta));
+    if (Math.abs(scale - (visible ? 1 : 0)) > 0.001 || group.current.position.distanceToSquared(destination) > 0.000001) state.invalidate();
   });
   useLayoutEffect(() => { if (reduced && group.current) { group.current.scale.setScalar(visible ? 1 : 0); group.current.visible = visible; group.current.position.set(...target); } }, [reduced, visible, mode]);
   return <group ref={group} position={assembly.position}>
@@ -46,11 +47,12 @@ function Part({ assembly, mode, selected, visible, reduced, onSelect }: { assemb
 function Body({ visible, reduced }: { visible: boolean; reduced: boolean }) {
   const group = useRef<Group>(null);
   useLayoutEffect(() => { if (reduced && group.current) { group.current.scale.setScalar(visible ? 1 : 0); group.current.visible = visible; } }, [reduced, visible]);
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     if (!group.current) return;
     const scale = transitionScale(group.current.scale.x, visible, reduced, delta);
     group.current.scale.setScalar(scale);
     group.current.visible = scale > 0;
+    if (Math.abs(scale - (visible ? 1 : 0)) > 0.001) state.invalidate();
   });
   return <group ref={group}>
     <mesh position={[0, 0.72, 0]}><boxGeometry args={[3.5, 0.65, 1.6]} /><meshStandardMaterial color="#599caa" transparent opacity={0.4} depthWrite={false} /></mesh>
@@ -79,12 +81,13 @@ function Scene({ components, selected, mode, reduced, onSelect, resetKey, keyboa
   </>;
 }
 
-export function VehicleViewport({ vehicle, components, selected, onSelect }: Props) {
+export function VehicleViewport({ vehicle, components, selected, onSelect, reduced: preference }: Props) {
   const [mode, setMode] = useState<SceneMode>('normal');
   const [resetKey, setResetKey] = useState(0);
   const [failed, setFailed] = useState(false);
   const [keyboard, setKeyboard] = useState({ key: '', sequence: 0 });
-  const [reduced, setReduced] = useState(false);
+  const [systemReduced, setReduced] = useState(false);
+  const reduced = preference ?? systemReduced;
   const canvas = useRef<HTMLDivElement>(null);
   const [model, setModel] = useState<Object3D | null>(null);
   const [modelFailed, setModelFailed] = useState(false);
@@ -132,7 +135,7 @@ export function VehicleViewport({ vehicle, components, selected, onSelect }: Pro
           setKeyboard(value => ({ key: event.key, sequence: value.sequence + 1 }));
         }
       }}>
-        <ViewportBoundary onError={() => setFailed(true)}><Canvas camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Visualização do modelo indisponível.</p>}><Scene components={components} selected={selected} mode={mode} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} isHatchback={isHatchback} /></Canvas></ViewportBoundary>
+        <ViewportBoundary onError={() => setFailed(true)}><Canvas frameloop="demand" camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Prévia 3D opcional. Use a lista para navegar pelos componentes com o teclado.</p>}><Scene components={components} selected={selected} mode={mode} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} isHatchback={isHatchback} /></Canvas></ViewportBoundary>
       </div>
     </> : <><p>Visualização do modelo indisponível.</p><p>Use a lista para selecionar e registrar cuidados dos componentes.</p></>}
     {unmapped.length > 0 && <details><summary>Componentes sem representação ({unmapped.length})</summary><ul>{unmapped.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" onClick={() => onSelect(entry.component.vehicleComponentId)}>Selecionar sem representação: {entry.definition.displayName} · {entry.definition.position || 'Sem posição'}</button></li>)}</ul></details>}
