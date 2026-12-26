@@ -561,3 +561,43 @@ fn demo_v4_active_sources_match_the_template_and_keep_old_sources() {
         }
     }
 }
+
+#[test]
+fn demo_v5_keeps_v4_vehicle_snapshot_and_profiles() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v4.json"))
+        .unwrap();
+    let old = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":4,"nickname":"old","currentKm":100,"readingDate":"2024-02-01","usageProfile":"NORMAL"})), true).unwrap().vehicle.vehicle_id.0;
+    repo.import_catalog(include_str!("../../../fixtures/demo-v5.json"))
+        .unwrap();
+    let old_components = repo
+        .list_components(&request(json!({"vehicleId":old})))
+        .unwrap();
+    assert!(old_components
+        .iter()
+        .all(|item| item.definition.template_version.get() == 4));
+    for profile in ["NORMAL", "SEVERE"] {
+        let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":5,"nickname":"new","currentKm":100,"readingDate":"2024-02-01","usageProfile":profile})), true).unwrap().vehicle.vehicle_id.0;
+        let components = repo
+            .list_components(&request(json!({"vehicleId":vehicle})))
+            .unwrap();
+        let oil = &components
+            .iter()
+            .find(|item| item.component.component_definition_id.0 == "synthetic-interval")
+            .unwrap()
+            .component
+            .vehicle_component_id
+            .0;
+        repo.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":oil,"type":"FLUID_CHANGE","baselinePrecision":"EXACT"}]}))).unwrap();
+        assert_eq!(
+            repo.component_projection(oil, &date("2024-03-01"))
+                .unwrap()
+                .schedule_baseline
+                .unwrap()
+                .km
+                .unwrap()
+                .get(),
+            200
+        );
+    }
+}

@@ -53,7 +53,7 @@ export function moveCamera(camera: Camera, controls: { target: Vector3; update: 
   else if (key === 'ArrowRight') spherical.theta += 0.15;
   else if (key === 'ArrowUp') spherical.phi -= 0.15;
   else if (key === 'ArrowDown') spherical.phi += 0.15;
-  else if (key === '+' || key === '=') spherical.radius = Math.max(3, spherical.radius * 0.9);
+  else if (key === '+' || key === '=') spherical.radius = Math.max(0.2, spherical.radius * 0.9);
   else if (key === '-') spherical.radius = Math.min(12, spherical.radius / 0.9);
   else return false;
   spherical.makeSafe();
