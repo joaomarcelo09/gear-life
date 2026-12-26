@@ -344,8 +344,41 @@ fn rotation_mileage_updates_garage_and_tire_projections_without_resets() {
     after[0].vehicle_component_id = after[1].vehicle_component_id.clone();
     after[1].vehicle_component_id = first;
     let mut rotation: RecordTireRotationRequest = serde_json::from_value(json!({"vehicleId":vehicle,"expectedRevision":0,"rotationDate":"2024-03-01","km":14000,"before":state.assignments,"after":after})).unwrap();
+    rotation.km = gear_life_domain::Kilometres::new(11000).unwrap();
+    assert!(matches!(
+        repo.record_tire_rotation(&rotation),
+        Err(StorageError::ChronologyConflict)
+    ));
+    assert_eq!(repo.tire_assignments(&vehicle).unwrap(), state);
+    assert!(repo.tire_rotations(&vehicle).unwrap().is_empty());
+    let positions: i64 = repo
+        .connection()
+        .query_row("SELECT count(*) FROM tire_rotation_positions", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(positions, 0);
+    rotation.km = gear_life_domain::Kilometres::new(14000).unwrap();
     let recorded = repo.record_tire_rotation(&rotation).unwrap();
     assert_eq!(repo.list_vehicles().unwrap()[0].latest_km.get(), 14000);
+    let committed_state = repo.tire_assignments(&vehicle).unwrap();
+    rotation.expected_revision = gear_life_domain::Revision::new(1).unwrap();
+    rotation.km = gear_life_domain::Kilometres::new(11000).unwrap();
+    assert!(matches!(
+        repo.correct_tire_rotation(
+            &recorded.rotation_id.0,
+            recorded.revision,
+            &rotation,
+            "mileage"
+        ),
+        Err(StorageError::ChronologyConflict)
+    ));
+    assert_eq!(repo.tire_assignments(&vehicle).unwrap(), committed_state);
+    assert_eq!(
+        repo.tire_rotations(&vehicle).unwrap(),
+        vec![recorded.clone()]
+    );
+    assert!(repo.correction_records(&vehicle).unwrap().audits.is_empty());
     rotation.expected_revision = gear_life_domain::Revision::new(1).unwrap();
     rotation.km = gear_life_domain::Kilometres::new(15000).unwrap();
     repo.correct_tire_rotation(

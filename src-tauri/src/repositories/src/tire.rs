@@ -118,6 +118,7 @@ impl Repository {
         request: &RecordTireRotationRequest,
     ) -> Result<TireRotation, StorageError> {
         let transaction = self.connection.transaction()?;
+        let prior = super::projection::projection_conflicts(&transaction, &request.vehicle_id.0)?;
         let day: String =
             transaction.query_row("SELECT date('now','localtime')", [], |row| row.get(0))?;
         let today = CivilDate::parse(&day).map_err(|_| StorageError::InvalidAction)?;
@@ -222,6 +223,7 @@ impl Repository {
             "UPDATE tire_assignment_revisions SET revision=?2 WHERE vehicle_id=?1",
             params![request.vehicle_id.0, revision.get()],
         )?;
+        super::projection::validate_vehicle(&transaction, &request.vehicle_id.0, &prior)?;
         transaction.commit()?;
         Ok(TireRotation {
             rotation_id: RotationId(rotation_id),
@@ -311,6 +313,7 @@ impl Repository {
             return Err(StorageError::InvalidAction);
         }
         let tx = self.connection.transaction()?;
+        let conflicts = super::projection::projection_conflicts(&tx, &request.vehicle_id.0)?;
         let day: String = tx.query_row("SELECT date('now','localtime')", [], |row| row.get(0))?;
         request
             .validate(&CivilDate::parse(&day).map_err(|_| StorageError::InvalidAction)?)
@@ -508,6 +511,7 @@ impl Repository {
                 timestamp(&tx)?
             ],
         )?;
+        super::projection::validate_vehicle(&tx, &request.vehicle_id.0, &conflicts)?;
         tx.commit()?;
         Ok(updated)
     }

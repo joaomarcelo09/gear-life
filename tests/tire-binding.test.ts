@@ -27,6 +27,8 @@ test('uses the service chronology and reports an ambiguous same-date and mileage
   expect(positionAtService('v-a', '2024-01-01', 100, state, [rotation])).toBe('FL');
   expect(positionAtService('v-a', '2024-03-01', 300, state, [rotation])).toBe('FR');
   expect(positionAtService('v-a', '2024-02-01', 200, state, [rotation])).toBeNull();
+  expect(positionAtService('v-c', '2024-02-01', 200, state, [rotation])).toBe('RL');
+  expect(positionAtService('v-d', '2024-02-01', 200, state, [rotation])).toBe('RR');
   expect(positionAtService('rim', '2024-01-01', 100, state, [rotation])).toBeUndefined();
 });
 

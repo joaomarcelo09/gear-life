@@ -37,7 +37,11 @@ export function positionAtService(id: string, date: string, km: number, state: T
   const ordered = [...rotations].sort((a, b) => a.assignmentRevision - b.assignmentRevision);
   let assignments = ordered[0]?.before ?? state.assignments;
   for (const rotation of ordered) {
-    if (rotation.rotationDate === date && rotation.km === km) return null;
+    if (rotation.rotationDate === date && rotation.km === km) {
+      const before = rotation.before.find(item => item.vehicleComponentId === id)?.position;
+      const after = rotation.after.find(item => item.vehicleComponentId === id)?.position;
+      if (before !== after) return null;
+    }
     if (rotation.rotationDate > date || (rotation.rotationDate === date && rotation.km > km)) break;
     assignments = rotation.after;
   }
