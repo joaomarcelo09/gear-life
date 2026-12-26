@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { errorMessage } from './errors';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { commands, type Contracts, type Projection, type VehicleSummary, type Baseline, type UsageProfile } from './commands';
+import { componentLabel } from './CorrectionDetails';
 
 const tracking = { UNKNOWN: 'Desconhecido', ESTIMATED: 'Estimado', TRACKED: 'Acompanhado' };
 const schedule = { UNKNOWN: 'Desconhecido', NOT_DUE: 'Ainda não atingido', DUE_SOON: 'Próximo da referência', DUE: 'Referência atingida', OVERDUE: 'Referência ultrapassada', INSPECTION_REQUIRED: 'Inspeção indicada' };
@@ -39,7 +41,7 @@ export function ProjectionDetails({ projection: p }: { projection: Projection })
     if (p.scheduleState === 'OVERDUE') status = 'Prazo oficial vencido';
     if (p.scheduleState === 'DUE_SOON') status = 'Prazo oficial próximo';
   }
-  return <div className="projection-details">
+  return <div className={`projection-details schedule-${p.scheduleState.toLowerCase()}`}>
     <p className={`schedule-${p.scheduleState.toLowerCase()}`}>Acompanhamento: {tracking[p.trackingState]} · Situação: {status}</p>
     <p>Referência: {referenceLabel(p)} · Evidência: {evidence[p.evidenceClass]}</p>
     <p>Calculado em: {p.asOfDate}</p>
@@ -63,11 +65,15 @@ export function ProjectionDetails({ projection: p }: { projection: Projection })
   </div>;
 }
 
-function BaselineForm({ p, baseline, reload }: { p: Projection; baseline: Baseline | null; reload: () => void }) {
-  const [date, setDate] = useState(baseline?.date ?? '');
-  const [km, setKm] = useState(baseline?.km == null ? '' : String(baseline.km));
-  const [purpose, setPurpose] = useState<'SERVICE' | 'INSTALLATION'>(baseline?.purpose ?? (p.strategy === 'THEORETICAL_LIFESPAN' ? 'INSTALLATION' : 'SERVICE'));
-  const [reason, setReason] = useState('');
+type Drafts = MutableRefObject<Record<string, Record<string, string>>>;
+
+function BaselineForm({ p, baseline, reload, drafts, updateDrafts, onFailure }: { p: Projection; baseline: Baseline | null; reload: () => void; drafts: Drafts; updateDrafts: () => void; onFailure: (message: string) => void }) {
+  const draftKey = `baseline:${p.vehicleComponentId}:${baseline?.baselineId ?? 'new'}`;
+  const draft = drafts.current[draftKey];
+  const [date, setDate] = useState(draft?.date ?? baseline?.date ?? '');
+  const [km, setKm] = useState(draft?.km ?? (baseline?.km == null ? '' : String(baseline.km)));
+  const [purpose, setPurpose] = useState<'SERVICE' | 'INSTALLATION'>((draft?.purpose as 'SERVICE' | 'INSTALLATION' | undefined) ?? baseline?.purpose ?? (p.strategy === 'THEORETICAL_LIFESPAN' ? 'INSTALLATION' : 'SERVICE'));
+  const [reason, setReason] = useState(draft?.reason ?? '');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent) {
@@ -75,62 +81,74 @@ function BaselineForm({ p, baseline, reload }: { p: Projection; baseline: Baseli
     if (!date && !km) { setMessage('Informe uma data ou quilometragem aproximada.'); return; }
     if (km && (!/^\d+$/.test(km) || !Number.isSafeInteger(Number(km)))) { setMessage('Informe uma quilometragem inteira válida.'); return; }
     setBusy(true);
+    const submittedDraft = drafts.current[draftKey];
     try {
       if (baseline) await commands.correctRecord({ entityType: 'BASELINE_DECLARATION', entityId: baseline.baselineId, expectedRevision: baseline.revision, replacementValues: { purpose, date: date || null, km: km ? Number(km) : null, precision: baseline.precision, origin: 'USER_DECLARATION' }, reason });
       else await commands.declareBaseline({ vehicleComponentId: p.vehicleComponentId, purpose, date: date || null, km: km ? Number(km) : null, precision: 'APPROXIMATE' });
-      reload(); setMessage('Premissa salva.');
-    } catch (error) { const detail = (error as { message?: string }).message; setMessage(`Não foi possível salvar a premissa. ${detail || 'Confira os valores e a sequência dos registros.'}`); }
+      if (drafts.current[draftKey] === submittedDraft) delete drafts.current[draftKey];
+      updateDrafts(); reload(); setMessage('Premissa salva.');
+    } catch (error) { onFailure(errorMessage(error, 'Não foi possível salvar a premissa. Confira os valores e a sequência dos registros.')); }
     finally { setBusy(false); }
   }
-  return <form onSubmit={save}><fieldset disabled={busy}><legend>{baseline ? `Declaração ${baseline.createdAt} · revisão ${baseline.revision}` : 'Referência aproximada'}</legend>
-    <label>Finalidade<select value={purpose} onChange={e => setPurpose(e.target.value as typeof purpose)}><option value="SERVICE">Serviço</option><option value="INSTALLATION">Instalação</option></select></label>
-    <label>Data aproximada<input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
-    <label>Quilometragem aproximada<input type="number" min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label>
-    {baseline && <label>Motivo da correção da referência<input required value={reason} onChange={e => setReason(e.target.value)} /></label>}
+  return <form onSubmit={save} onChangeCapture={event => { const form = event.currentTarget; drafts.current[draftKey] = { date: (form.elements.namedItem('date') as HTMLInputElement).value, km: (form.elements.namedItem('km') as HTMLInputElement).value, purpose: (form.elements.namedItem('purpose') as HTMLSelectElement).value, reason: (form.elements.namedItem('reason') as HTMLInputElement | null)?.value ?? '' }; updateDrafts(); }}><fieldset disabled={busy}><legend>{baseline ? `Declaração ${baseline.createdAt} · revisão ${baseline.revision}` : 'Referência aproximada'}</legend>
+    <label>Finalidade<select name="purpose" value={purpose} onChange={e => setPurpose(e.target.value as typeof purpose)}><option value="SERVICE">Serviço</option><option value="INSTALLATION">Instalação</option></select></label>
+    <label>Data aproximada<input name="date" type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
+    <label>Quilometragem aproximada<input name="km" type="number" min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label>
+    {baseline && <label>Motivo da correção da referência<input name="reason" required value={reason} onChange={e => setReason(e.target.value)} /></label>}
     <button>{baseline ? 'Corrigir referência aproximada' : 'Salvar referência aproximada'}</button>
     {message && <p role="status">{message}</p>}
   </fieldset></form>;
 }
 
-function Assumptions({ p, baselines, reload }: { p: Projection; baselines: Baseline[]; reload: () => void }) {
-  const [lifespan, setLifespan] = useState(p.userReference ? String(p.userReference.lifespanKm) : '');
-  const [reason, setReason] = useState('');
+function Assumptions({ p, baselines, reload, drafts, updateDrafts, onFailure }: { p: Projection; baselines: Baseline[]; reload: () => void; drafts: Drafts; updateDrafts: () => void; onFailure: (message: string) => void }) {
+  const draftKey = `lifespan:${p.vehicleComponentId}`;
+  const draft = drafts.current[draftKey];
+  const [lifespan, setLifespan] = useState(draft?.lifespan ?? (p.userReference ? String(p.userReference.lifespanKm) : ''));
+  const [reason, setReason] = useState(draft?.reason ?? '');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent) {
     event.preventDefault(); setMessage('');
     if (!/^\d+$/.test(lifespan) || !Number.isSafeInteger(Number(lifespan)) || Number(lifespan) === 0) { setMessage('Informe uma quilometragem inteira válida.'); return; }
     setBusy(true);
+    const submittedDraft = drafts.current[draftKey];
     try {
       if (p.userReference) await commands.correctRecord({ entityType: 'USER_REFERENCE', entityId: p.userReference.referenceId, expectedRevision: p.userReference.revision, replacementValues: { lifespanKm: Number(lifespan) }, reason });
       else await commands.setUserReference({ vehicleComponentId: p.vehicleComponentId, lifespanKm: Number(lifespan) });
-      reload(); setMessage('Premissa salva.');
-    } catch (error) { const detail = (error as { message?: string }).message; setMessage(`Não foi possível salvar a premissa. ${detail || 'Confira os valores e a sequência dos registros.'}`); }
+      if (drafts.current[draftKey] === submittedDraft) delete drafts.current[draftKey];
+      updateDrafts(); reload(); setMessage('Premissa salva.');
+    } catch (error) { onFailure(errorMessage(error, 'Não foi possível salvar a premissa. Confira os valores e a sequência dos registros.')); }
     finally { setBusy(false); }
   }
   return <details><summary>Declarar premissas do usuário</summary>
     <p>Valores aproximados declarados por você são premissas, não evidência verificada. A vida útil teórica exige uma referência de instalação.</p>
-    {baselines.map(baseline => <BaselineForm key={`${baseline.baselineId}:${baseline.revision}`} p={p} baseline={baseline} reload={reload} />)}
-    <BaselineForm p={p} baseline={null} reload={reload} />
-    {(p.strategy === 'UNKNOWN' || p.strategy === 'THEORETICAL_LIFESPAN') && <form onSubmit={save}><fieldset disabled={busy}><legend>Vida útil teórica declarada</legend>
-      <label>Vida útil estimada em km<input required type="number" min="1" step="1" value={lifespan} onChange={e => setLifespan(e.target.value)} /></label>
-      {p.userReference && <><p>Declarada em {p.userReference.createdAt} · revisão {p.userReference.revision}</p><label>Motivo da correção<input required value={reason} onChange={e => setReason(e.target.value)} /></label></>}
+    {baselines.map(baseline => <BaselineForm key={`${baseline.baselineId}:${baseline.revision}`} p={p} baseline={baseline} reload={reload} drafts={drafts} updateDrafts={updateDrafts} onFailure={onFailure} />)}
+    <BaselineForm p={p} baseline={null} reload={reload} drafts={drafts} updateDrafts={updateDrafts} onFailure={onFailure} />
+    {(p.strategy === 'UNKNOWN' || p.strategy === 'THEORETICAL_LIFESPAN') && <form onSubmit={save} onChangeCapture={event => { const form = event.currentTarget; drafts.current[draftKey] = { lifespan: (form.elements.namedItem('lifespan') as HTMLInputElement).value, reason: (form.elements.namedItem('reason') as HTMLInputElement | null)?.value ?? '' }; updateDrafts(); }}><fieldset disabled={busy}><legend>Vida útil teórica declarada</legend>
+      <label>Vida útil estimada em km<input name="lifespan" required type="number" min="1" step="1" value={lifespan} onChange={e => setLifespan(e.target.value)} /></label>
+      {p.userReference && <><p>Declarada em {p.userReference.createdAt} · revisão {p.userReference.revision}</p><label>Motivo da correção<input name="reason" required value={reason} onChange={e => setReason(e.target.value)} /></label></>}
       <button>{p.userReference ? 'Corrigir vida útil' : 'Salvar vida útil'}</button></fieldset></form>}
     {message && <p role="status">{message}</p>}
   </details>;
 }
 
-export function Projections({ vehicle, demo, onClose, refreshVersion = 0 }: { vehicle: VehicleSummary; demo: boolean; onClose: () => void; refreshVersion?: number }) {
+export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, refreshVersion = 0 }: { vehicle: VehicleSummary; demo: boolean; onClose: () => void; onChanged?: () => void; onDirtyChange?: (value: boolean) => void; refreshVersion?: number }) {
+  const drafts = useRef<Record<string, Record<string, string>>>({});
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  function updateDrafts() { if (mounted.current) onDirtyChange?.(Object.keys(drafts.current).length > 0); }
   const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; version: number; declarationVersion: number; vehicleId: string } | null>(null);
   const [declarationVersion, setDeclarationVersion] = useState(0);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [saveError, setSaveError] = useState('');
   const request = useRef(0);
   const vehicleId = vehicle.vehicle.vehicleId;
   const currentVehicle = useRef(vehicleId);
   currentVehicle.current = vehicleId;
   const invalidate = useCallback(() => {
-    if (currentVehicle.current === vehicleId) setDeclarationVersion(version => version + 1);
-  }, [vehicleId]);
+    if (currentVehicle.current === vehicleId) { onChanged?.(); setSaveError(''); setSuccess('Premissa salva.'); setDeclarationVersion(version => version + 1); }
+  }, [vehicleId, onChanged]);
   const load = useCallback(async () => {
     const current = ++request.current;
     setData(null);
@@ -149,11 +167,13 @@ export function Projections({ vehicle, demo, onClose, refreshVersion = 0 }: { ve
   return <section className="empty-state"><h2>Referências de {vehicle.vehicle.nickname}</h2><button type="button" onClick={onClose}>Fechar referências</button>
     <p>Perfil fixado: {formatProfile(vehicle.vehicle.usageProfile)} · Versão do modelo fixado: {vehicle.vehicle.templateVersion}</p>
     {demo && <p>Exemplos fictícios para demonstração, sem aplicação verificada.</p>}
+    {success && <p role="status">{success}</p>}
+    {saveError && <p role="alert">{saveError}</p>}
     {error && <p role="alert">{error} <button type="button" onClick={() => { load().catch(() => {}); }}>Tentar novamente</button></p>}
     {!currentData && !error && <p>Carregando referências...</p>}
     {currentData && <><p>{currentData.projections.length} componentes · {currentData.projections.filter(p => p.trackingState !== 'UNKNOWN').length} acompanhados · {currentData.projections.filter(p => p.scheduleState === 'UNKNOWN').length} sem situação conhecida</p>
       {currentData.projections.length === 0 && <p>Nenhum componente disponível.</p>}
-      {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition.displayName ?? 'Componente indisponível'}</h3><ProjectionDetails projection={p} /><Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={invalidate} /></article>)}
+      {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{componentLabel(currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition)}</h3><ProjectionDetails projection={p} /><Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={invalidate} drafts={drafts} updateDrafts={updateDrafts} onFailure={message => { if (mounted.current && currentVehicle.current === vehicleId) { setSuccess(''); setSaveError(message); } }} /></article>)}
     </>}
   </section>;
 }

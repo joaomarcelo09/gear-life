@@ -36,7 +36,7 @@ function ModelPart({ source, offset, mode, visible, selected, reduced, onSelect,
   useEffect(() => () => { part.traverse(node => { if (node instanceof Mesh) (Array.isArray(node.material) ? node.material : [node.material]).forEach(material => material.dispose()); }); }, [part]);
   const destination = targetPosition([0, 0, 0], offset, mode);
   useLayoutEffect(() => { if (reduced && group.current) { group.current.position.set(...destination); group.current.scale.setScalar(visible ? 1 : 0); group.current.visible = visible; } }, [reduced, visible, mode, destination[0], destination[1], destination[2]]);
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     if (!group.current) return;
     const scale = transitionScale(group.current.scale.x, visible, reduced, delta);
     group.current.scale.setScalar(scale);
@@ -44,6 +44,7 @@ function ModelPart({ source, offset, mode, visible, selected, reduced, onSelect,
     const target = new Vector3(...destination);
     if (reduced) group.current.position.copy(target);
     else group.current.position.lerp(target, 1 - Math.exp(-8 * delta));
+    if (Math.abs(scale - (visible ? 1 : 0)) > 0.001 || group.current.position.distanceToSquared(target) > 0.000001) state.invalidate();
   });
   return <group ref={group} onClick={onSelect ? event => { event.stopPropagation(); onSelect(); } : undefined}><primitive object={part} /></group>;
 }

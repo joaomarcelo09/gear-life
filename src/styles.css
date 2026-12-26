@@ -60,6 +60,43 @@ summary:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
 .component-list { list-style: none; margin: 0; padding: 0; }
 .component-list button { width: 100%; text-align: left; margin-bottom: 4px; background: #d4e2e6; overflow-wrap: anywhere; }
 .component-list button[aria-pressed="true"] { background: #7cd5bf; outline: 2px solid white; }
-.workspace-details { overflow-wrap: anywhere; }
+.workspace-details { overflow-wrap: anywhere; scroll-margin-top: 64px; }
+.workspace-details fieldset label:has(> select) { display: block; }
 .workspace > button { margin-top: 16px; }
-@media (max-width: 760px) { .workspace-grid { grid-template-columns: 1fr; } .workspace-viewport { min-height: 140px; } }
+@media (max-width: 950px) { .workspace-grid { grid-template-columns: 1fr; } .workspace-viewport { min-height: 140px; } }
+
+[hidden] { display: none !important; }
+.shell { max-width: 1440px; }
+.shell > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; }
+.shell > header h1 { font-size: 1.45rem; }
+.shell > header .intro { margin: 0; }
+.main-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.main-nav button { background: #d4e2e6; }
+.main-nav button[aria-current="page"] { background: #7cd5bf; outline: 2px solid #fff; }
+.view-title:focus { outline: 2px solid #7cd5bf; outline-offset: 4px; }
+.vehicles button { margin: 4px 8px 4px 0; }
+.workspace-heading { flex-wrap: wrap; }
+.workspace-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.workspace-heading button { max-width: 100%; }
+.workspace-grid { grid-template-columns: minmax(170px, .8fr) minmax(300px, 1.8fr) minmax(220px, 1fr); }
+.vehicle-canvas { height: clamp(290px, 40vh, 480px); }
+.projection-details.schedule-due progress, .projection-details.schedule-overdue progress { accent-color: #e55a50; }
+.projection-details.schedule-due_soon progress, .projection-details.schedule-inspection_required progress { accent-color: #e6ad45; }
+.projection-details.schedule-not_due progress { accent-color: #54bf98; }
+.projection-details.schedule-unknown progress { accent-color: #9daeb5; }
+.display-compact .empty-state { padding: 14px; margin-top: 12px; }
+.display-compact p { line-height: 1.35; }
+[data-reduced-motion="true"] *, [data-reduced-motion="true"] *::before, [data-reduced-motion="true"] *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+@media (max-width: 950px) { .workspace-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .workspace-details { scroll-margin-top: 124px; } .shell { padding: 12px; } .empty-state { padding: 14px; } .shell > header .intro { display: none; } }
+.projection-details.schedule-due progress::-webkit-progress-value, .projection-details.schedule-overdue progress::-webkit-progress-value { background: #e55a50; }
+.projection-details.schedule-due_soon progress::-webkit-progress-value, .projection-details.schedule-inspection_required progress::-webkit-progress-value { background: #e6ad45; }
+.projection-details.schedule-not_due progress::-webkit-progress-value { background: #54bf98; }
+.projection-details.schedule-unknown progress::-webkit-progress-value { background: #9daeb5; }
+
+.details-link { margin: 12px 0; }
+
+form, fieldset, label, .shell, .empty-state { min-width: 0; }
+form, fieldset { grid-template-columns: minmax(0, 1fr); }
+.vehicles, .workspace, .workspace-details { overflow-wrap: anywhere; }
+button, select { max-width: 100%; }

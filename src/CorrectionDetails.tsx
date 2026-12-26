@@ -8,6 +8,11 @@ export type Editor = { entityType: EntityType; entityId: string; expectedRevisio
 
 export const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
 
+export function componentLabel(definition: { displayName: string; position?: string | null } | undefined) {
+  if (!definition) return 'Componente indisponível';
+  return `${definition.displayName}${definition.position ? ` · ${definition.position}` : ''}`;
+}
+
 function label(value: string): string {
   return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value;
 }
@@ -16,7 +21,7 @@ function AuditValues({ values, components }: { values: unknown; components: Comp
   if (!values || typeof values !== 'object') return null;
   return <ul>{Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
     let display = value == null || value === '' ? 'Não informado' : String(value);
-    if (key === 'vehicleComponentId') display = components.find(item => item.component.vehicleComponentId === value)?.definition.displayName ?? 'Componente indisponível';
+    if (key === 'vehicleComponentId') display = componentLabel(components.find(item => item.component.vehicleComponentId === value)?.definition);
     if (key === 'type' || key === 'baselinePrecision') display = label(display);
     return <li key={key}>{label(key)}: {display}</li>;
   })}</ul>;
@@ -38,7 +43,7 @@ export function CorrectionEditor({ editing, setEditing, components, reason, setR
   }
   function field(key: Field, value: string) {
     if (key === 'vehicleComponentId') {
-      return <select value={value} onChange={e => update(key, e.target.value)}>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select>;
+      return <select value={value} onChange={e => update(key, e.target.value)}>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{componentLabel(item.definition)}</option>)}</select>;
     }
     if (key === 'type' || key === 'baselinePrecision') {
       const options = key === 'type' ? ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAIR', 'LUBRICATION'] : ['EXACT', 'APPROXIMATE', 'UNKNOWN'];

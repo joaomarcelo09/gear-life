@@ -6,7 +6,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 beforeEach(() => { invoke.mockReset(); });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
   const template = { templateId: 'fictional', version: 1, make: 'Fictício', model: 'Demonstração', modelYear: 2000, engine: 'Motor', body: 'Carroceria', market: 'Brasil', variant: 'Padrão', assetId: null, reviewStatus: 'DRAFT' };
   const makeVehicle = (vehicleId: string, nickname: string) => ({ vehicle: { vehicleId, nickname, templateId: 'fictional', templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } });
@@ -37,6 +37,7 @@ test.each(['reading first', 'refresh first', 'new vehicle'])('workspace garage r
   fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
   await waitFor(() => expect(garageCalls).toBe(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
   if (order === 'new vehicle') {
     const form = screen.getByRole('button', { name: 'Adicionar veículo' }).closest('form')!;
     fireEvent.change(within(form).getByLabelText('Modelo'), { target: { value: '0' } });
@@ -217,6 +218,7 @@ test('retry after a saved maintenance refreshes garage without another write', a
 });
 
 test('refresh after a revision conflict closes the stale editor and preserves the maintenance draft', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   let revision = 0;
   desktop(() => Promise.resolve({ ...records('v1'), readings: [{ ...records('v1').readings[0], revision, km: revision ? 54322 : 54321 }] }));
   const original = invoke.getMockImplementation()!;
@@ -270,18 +272,21 @@ test('refreshes projections after a committed service even when garage refresh f
     if (name === 'list_vehicles' && saved) return Promise.reject(new Error('offline'));
     return original(name, p);
   });
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
-  fireEvent.click(screen.getAllByRole('button', { name: 'Ver referências' })[0]);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Ver referências' }))[0]);
   expect(await screen.findByText('Progresso da referência: 20%')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Registros e correções' })[0]);
+  fireEvent.change(await screen.findByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
   fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
   fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'c' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
-  expect(await screen.findByText('Progresso da referência: 5%')).toBeTruthy();
   expect(await screen.findByText(/Manutenção salva, mas não foi possível atualizar/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Referências' }));
+  expect(await screen.findByText('Progresso da referência: 5%')).toBeTruthy();
 });
 
 test.each(['success', 'failure', 'maintenance rejection'])('workspace write guards its vehicle through settlement: %s', async outcome => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   let finishMaintenance!: (value: unknown) => void;
   let rejectMaintenance!: (reason: Error) => void;
   let finishGarage!: (value: unknown) => void;
@@ -312,6 +317,7 @@ test.each(['success', 'failure', 'maintenance rejection'])('workspace write guar
   fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-02-01' } });
   fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
   expect((within(firstCard).getByRole('button', { name: 'Registrar leitura' }) as HTMLButtonElement).disabled).toBe(true);
   expect((within(firstCard).getByRole('button', { name: 'Registros e correções' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(within(secondCard).getByRole('button', { name: 'Explorar componentes' }));
@@ -371,6 +377,7 @@ test.each(['reading', 'correction'])('a pending %s blocks only its vehicle explo
     fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
     fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
   }
+  if (kind === 'correction') fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
   await waitFor(() => expect((within(first).getByRole('button', { name: 'Explorar componentes' }) as HTMLButtonElement).disabled).toBe(true));
   expect((within(second).getByRole('button', { name: 'Explorar componentes' }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(within(first).getByRole('button', { name: 'Explorar componentes' }));
@@ -379,4 +386,164 @@ test.each(['reading', 'correction'])('a pending %s blocks only its vehicle explo
   await waitFor(() => expect((within(first).getByRole('button', { name: 'Explorar componentes' }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(within(first).getByRole('button', { name: 'Explorar componentes' }));
   expect(await screen.findByRole('heading', { name: 'Componentes de Primeiro' })).toBeTruthy();
+});
+
+test('garage validation stays visible and a correction draft survives navigation', async () => {
+  desktop(() => Promise.resolve(records('v1')));
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Corrigir' }));
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'rascunho' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.submit(screen.getByRole('button', { name: 'Adicionar veículo' }).closest('form')!);
+  expect(screen.getByRole('alert').textContent).toContain('Informe um modelo');
+  fireEvent.click(screen.getByRole('button', { name: 'Histórico' }));
+  expect((screen.getByLabelText('Motivo da correção') as HTMLInputElement).value).toBe('rascunho');
+  expect(screen.queryByRole('alert')).toBeNull();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Explorar componentes' })[1]);
+  expect(confirm).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Histórico' }));
+  expect((screen.getByLabelText('Motivo da correção') as HTMLInputElement).value).toBe('rascunho');
+});
+
+test('a rejected maintenance draft is protected when opening another vehicle', async () => {
+  desktop(() => Promise.resolve(records('v1')));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { system: 'Motor', displayName: 'Exemplo' } }] });
+    if (name === 'record_maintenance') return Promise.reject({ code: 'STORAGE_ERROR' });
+    return original(name, p);
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  fireEvent.change(await screen.findByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'c' } });
+  fireEvent.change(screen.getByLabelText('Observações'), { target: { value: 'rascunho' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await screen.findByText(/Não foi possível salvar/);
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Registros e correções' })[1]);
+  expect(confirm).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Histórico' }));
+  expect((screen.getByLabelText('Observações') as HTMLTextAreaElement).value).toBe('rascunho');
+});
+
+test('garage presents the supplied component counts', async () => {
+  desktop(() => Promise.resolve(records('v1')));
+  const card = (await screen.findByRole('heading', { name: 'Primeiro' })).closest('li')!;
+  expect(within(card).getByText(/1 no total · 0 acompanhados, incluindo estimativas · 0 com prazo vencido ou devido · 1 com situação desconhecida/)).toBeTruthy();
+});
+
+test('a late workspace save cannot clear another vehicle draft guard', async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  desktop(() => Promise.resolve(records('v1')));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { system: 'Motor', displayName: 'Motor', position: null } }] });
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [] });
+    if (name === 'record_maintenance') return pending;
+    return original(name, p);
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Explorar componentes' }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Motor · Sem posição' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Explorar componentes' })[1]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Motor · Sem posição' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  fireEvent.change(screen.getByLabelText('Observações'), { target: { value: 'segundo rascunho' } });
+  await act(async () => { finish({}); await pending; });
+  confirm.mockClear().mockReturnValue(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Fechar explorador' }));
+  expect(confirm).toHaveBeenCalled();
+  expect((screen.getByLabelText('Observações') as HTMLTextAreaElement).value).toBe('segundo rascunho');
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Fechar explorador' }));
+  expect(screen.getByRole('heading', { name: 'Seus veículos' })).toBeTruthy();
+});
+
+test.each(['declaration', 'correction'])('rejected reference %s survives canceled navigation and can be discarded', async kind => {
+  const baseline = { baselineId: 'old', vehicleComponentId: 'c', purpose: 'SERVICE', date: '2024-01-01', km: 100, precision: 'APPROXIMATE', origin: 'USER_DECLARATION', createdAt: '2024-01-02', revision: 2 };
+  desktop(() => Promise.resolve({ ...records('v1'), baselines: [baseline] }));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [{ vehicleComponentId: 'c', asOfDate: '2024-03-01', trackingState: 'UNKNOWN', scheduleState: 'UNKNOWN', strategy: 'UNKNOWN', baseline: null, scheduleBaseline: null, evidenceClass: 'UNKNOWN', mileageIsStale: false, reference: null, userReference: null, source: null, latestReading: null, latestService: null, latestInspection: null, progress: null, distanceRemainingKm: null, daysRemaining: null, dueDate: null, partialCoverage: false }] });
+    if (name === 'declare_baseline' || name === 'correct_record') return Promise.reject({ code: 'STORAGE_ERROR' });
+    return original(name, p);
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Ver referências' }))[0]);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  if (kind === 'declaration') {
+    fireEvent.change(screen.getAllByLabelText('Quilometragem aproximada')[1], { target: { value: '200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar referência aproximada' }));
+  } else {
+    fireEvent.change(screen.getByLabelText('Motivo da correção da referência'), { target: { value: 'rascunho' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Corrigir referência aproximada' }));
+  }
+  await screen.findByText(/Não foi possível salvar/);
+  fireEvent.click(screen.getByRole('button', { name: 'Fechar referências' }));
+  expect(confirm).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Ver referências' })[1]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Explorar componentes' })[1]);
+  fireEvent.click(screen.getByRole('button', { name: 'Referências' }));
+  if (kind === 'declaration') expect((screen.getAllByLabelText('Quilometragem aproximada')[1] as HTMLInputElement).value).toBe('200');
+  else expect((screen.getByLabelText('Motivo da correção da referência') as HTMLInputElement).value).toBe('rascunho');
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Fechar referências' }));
+  expect(screen.getByRole('heading', { name: 'Seus veículos' })).toBeTruthy();
+});
+
+test.each(['Registrar leitura', 'Registros e correções'])('protects reference drafts when opening %s for another vehicle', async action => {
+  desktop(() => Promise.resolve({ ...records('v1'), baselines: [] }));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [{ vehicleComponentId: 'c', asOfDate: '2024-03-01', trackingState: 'UNKNOWN', scheduleState: 'UNKNOWN', strategy: 'UNKNOWN', baseline: null, scheduleBaseline: null, evidenceClass: 'UNKNOWN', mileageIsStale: false, reference: null, userReference: null, source: null, latestReading: null, latestService: null, latestInspection: null, progress: null, distanceRemainingKm: null, daysRemaining: null, dueDate: null, partialCoverage: false }] });
+    return original(name, p);
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Ver referências' }))[0]);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: action })[1]);
+  expect(confirm).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Referências' }));
+  expect((screen.getByLabelText('Quilometragem aproximada') as HTMLInputElement).value).toBe('200');
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getAllByRole('button', { name: action })[1]);
+  expect(screen.queryByRole('button', { name: 'Referências' })).toBeNull();
+});
+
+test('same vehicle reading refresh preserves a reference draft', async () => {
+  desktop(() => Promise.resolve({ ...records('v1'), baselines: [] }));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'record_odometer') return Promise.resolve({ vehicle: makeVehicle('v1', 'Primeiro') });
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [{ vehicleComponentId: 'c', asOfDate: '2024-03-01', trackingState: 'UNKNOWN', scheduleState: 'UNKNOWN', strategy: 'UNKNOWN', baseline: null, scheduleBaseline: null, evidenceClass: 'UNKNOWN', mileageIsStale: false, reference: null, userReference: null, source: null, latestReading: null, latestService: null, latestInspection: null, progress: null, distanceRemainingKm: null, daysRemaining: null, dueDate: null, partialCoverage: false }] });
+    return original(name, p);
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Ver referências' }))[0]);
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  fireEvent.change(screen.getByLabelText('Quilometragem aproximada'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Garagem' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Registrar leitura' })[0]);
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.change(within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!).getByLabelText('Data da leitura'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar leitura' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('record_odometer', expect.anything()));
+  fireEvent.click(screen.getByRole('button', { name: 'Referências' }));
+  fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
+  expect((screen.getByLabelText('Quilometragem aproximada') as HTMLInputElement).value).toBe('200');
 });

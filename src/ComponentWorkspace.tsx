@@ -8,7 +8,7 @@ import { VehicleViewport } from './VehicleViewport';
 type Components = Contracts['list_components'][1]['components'];
 type Data = { vehicleId: string; components: Components; projections: Contracts['get_vehicle_projections'][1]['projections']; history: Contracts['list_maintenance_history'][1]['entries'] };
 
-export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, updateVersion = 0, startWrite, endWrite }: { startWrite?: () => boolean; endWrite?: () => void; vehicle: VehicleSummary; onClose: () => void; onSaved: () => Promise<void>; onCommitted?: () => void; updateVersion?: number }) {
+export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onDirtyChange, updateVersion = 0, startWrite, endWrite, reduced = false }: { onDirtyChange?: (value: boolean) => void; reduced?: boolean; startWrite?: () => boolean; endWrite?: () => void; vehicle: VehicleSummary; onClose: () => void; onSaved: () => Promise<void>; onCommitted?: () => void; updateVersion?: number }) {
   const vehicleId = vehicle.vehicle.vehicleId;
   const [loaded, setData] = useState<Data | null>(null);
   const data = loaded?.vehicleId === vehicleId ? loaded : null;
@@ -17,6 +17,10 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, upd
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const dirty = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const details = useRef<HTMLElement>(null);
   const [version, setVersion] = useState(0);
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -58,7 +62,12 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, upd
   const item = data?.components.find(entry => entry.component.vehicleComponentId === selected);
   const projection = data?.projections.find(entry => entry.vehicleComponentId === selected);
   const history = data?.history.filter(entry => entry.actions.some(action => action.vehicleComponentId === selected)) ?? [];
-  function select(id: string) { setSelected(id); setShowForm(false); }
+  function select(id: string) {
+    if (id !== selected && dirty.current && !window.confirm('Descartar as alterações não salvas?')) return false;
+    if (id !== selected) { dirty.current = false; onDirtyChange?.(false); setShowForm(false); }
+    setSelected(id);
+    return true;
+  }
   function navigate(event: KeyboardEvent<HTMLButtonElement>, id: string) {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -69,8 +78,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, upd
     else if (event.key === 'ArrowDown') next = Math.min(ordered.length - 1, index + 1);
     else if (event.key === 'ArrowUp') next = Math.max(0, index - 1);
     const nextId = ordered[next].component.vehicleComponentId;
-    select(nextId);
-    buttons.current[nextId]?.focus();
+    if (select(nextId)) buttons.current[nextId]?.focus();
   }
   async function saved() {
     const current = ++operation.current;
@@ -104,6 +112,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, upd
     {!data && !error && <p>Carregando componentes...</p>}
     {data && <div className="workspace-grid">
       <nav aria-label="Componentes"><label>Buscar componentes<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        {item && <button type="button" className="details-link" onClick={() => { details.current?.focus(); details.current?.scrollIntoView?.({ block: 'start' }); }}>Ir para detalhes de {item.definition.displayName}</button>}
         {filtered.length === 0 && <p>{data.components.length ? 'Nenhum componente encontrado.' : 'Nenhum componente disponível para este veículo.'}</p>}
         {groups.map(group => <section key={group.system}><h3>{group.system}</h3>
           {group.positions.map(position => <div key={position.name}><h4>{position.name}</h4><ul className="component-list">
@@ -111,11 +120,11 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, upd
           </ul></div>)}
         </section>)}
       </nav>
-      <VehicleViewport key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} onSelect={select} />
-      <section className="workspace-details" aria-label="Detalhes do componente">
+      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} onSelect={select} />
+      <section ref={details} tabIndex={-1} className="workspace-details" aria-label="Detalhes do componente">
         {!item ? <p>Selecione um componente para ver os detalhes.</p> : <><h3>{item.definition.displayName}</h3><p>{item.definition.system} · {item.definition.position || 'Sem posição'}</p>
           <button type="button" onClick={() => { setShowForm(true); form.current?.querySelector('input')?.focus(); }}>Registrar ação</button>
-          {showForm && <div ref={form}><MaintenanceEntry key={selected} vehicleId={vehicleId} components={data.components} busy={busy || refreshing} setBusy={setBusy} startWrite={startWrite} endWrite={endWrite} onSaved={() => { onCommitted?.(); return saved(); }} refreshVersion={version} initialComponentId={selected} autoFocus /></div>}
+          {showForm && <div ref={form} onChangeCapture={() => { dirty.current = true; onDirtyChange?.(true); }} onClickCapture={event => { if ((event.target as HTMLElement).closest('button[type="button"]')) { dirty.current = true; onDirtyChange?.(true); } }}><MaintenanceEntry key={selected} vehicleId={vehicleId} components={data.components} busy={busy || refreshing} setBusy={setBusy} startWrite={startWrite} endWrite={endWrite} onSaved={() => { dirty.current = false; if (mounted.current) onDirtyChange?.(false); onCommitted?.(); return saved(); }} refreshVersion={version} initialComponentId={selected} autoFocus /></div>}
           {!stale && <>
           {projection ? <><ProjectionDetails projection={projection} /><p>Último serviço: {projection.latestService ? `${projection.latestService.serviceDate} · ${projection.latestService.km.toLocaleString('pt-BR')} km` : 'Não registrado'}</p></> : <p>Referência e projeção indisponíveis para este componente.</p>}
           <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}</li>)}</ul></li>)}</ul>}
