@@ -171,7 +171,9 @@ export default function App() {
     if (editing.fluidDraft && ['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(editing.values.type ?? '') && components.some(item => item.component.vehicleComponentId === editing.values.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant')) {
       const issue = fluidError(editing.fluidDraft);
       if (issue) { setMessage(issue); return; }
-      values.fluidDetails = { ...fluidDetails(editing.values.type as ActionType, editing.fluidDraft), waterDetails: editing.fluidDraft.contents === 'COOLANT_PRODUCT' && editing.fluidDraft.productForm === 'READY_TO_USE' ? editing.fluid?.waterDetails ?? null : editing.fluidDraft.waterDetails.trim() || null };
+      const readyToUse = editing.fluidDraft.contents === 'COOLANT_PRODUCT' && editing.fluidDraft.productForm === 'READY_TO_USE';
+      const waterDetails = readyToUse ? editing.fluidDraft.waterDetails || null : editing.fluidDraft.waterDetails.trim() || null;
+      values.fluidDetails = { ...fluidDetails(editing.values.type as ActionType, editing.fluidDraft), waterDetails };
     }
     for (const key of ['km', 'costCents', 'ruleVersion']) {
       if (key in values) {

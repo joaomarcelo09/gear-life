@@ -190,13 +190,17 @@ fn structured_coolant_actions_persist_and_reject_invalid_transactions() {
         .component
         .vehicle_component_id
         .0;
-    let details = json!({"operation":"FULL_CHANGE","contents":"COOLANT_WATER_MIXTURE","product":"Example","productForm":"CONCENTRATE","concentrationPercent":40.0,"concentrationBasis":"RESULTING_FILL","waterType":"DEMINERALIZED","waterDetails":null,"amount":null,"amountUnit":null,"observations":"reported","evidenceReference":"receipt","source":null,"confidence":null});
+    let details = json!({"operation":"FULL_CHANGE","contents":"COOLANT_WATER_MIXTURE","product":"Example","productForm":"CONCENTRATE","concentrationPercent":40.0,"concentrationBasis":"RESULTING_FILL","waterType":"DEMINERALIZED","waterDetails":"Original diluent","amount":null,"amountUnit":null,"observations":"reported","evidenceReference":"receipt","source":null,"confidence":null});
     let mut event = json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"costCents":100,"actions":[{"vehicleComponentId":coolant,"type":"FLUID_CHANGE","fluidDetails":details}]});
     let recorded = repository
         .record_maintenance(&request(event.clone()))
         .unwrap();
     let mut correction = json!({"entityType":"MAINTENANCE_ACTION","entityId":recorded.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":coolant,"type":"FLUID_CHANGE","findings":"updated","baselinePrecision":"UNKNOWN","ruleId":null,"ruleVersion":null,"fluidDetails":details},"reason":"correct product"});
     correction["replacementValues"]["fluidDetails"]["product"] = json!("Corrected");
+    correction["replacementValues"]["fluidDetails"]["contents"] = json!("COOLANT_PRODUCT");
+    correction["replacementValues"]["fluidDetails"]["productForm"] = json!("READY_TO_USE");
+    correction["replacementValues"]["fluidDetails"]["waterType"] = json!("NOT_APPLICABLE");
+    correction["replacementValues"]["fluidDetails"]["waterDetails"] = json!(null);
     let mut invalid = correction.clone();
     invalid["replacementValues"]["vehicleComponentId"] = json!(foreign);
     assert!(matches!(
@@ -233,6 +237,15 @@ fn structured_coolant_actions_persist_and_reject_invalid_transactions() {
     assert_eq!(
         audit.new_values["fluidDetails"]["product"],
         json!("Corrected")
+    );
+    assert_eq!(audit.prior_values["fluidDetails"], details);
+    assert_eq!(
+        audit.new_values["fluidDetails"]["waterDetails"],
+        json!(null)
+    );
+    assert_eq!(
+        audit.new_values["fluidDetails"]["waterType"],
+        json!("NOT_APPLICABLE")
     );
     correction["expectedRevision"] = json!(1);
     correction["replacementValues"]

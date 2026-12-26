@@ -30,14 +30,19 @@ export function fluidDetails(type: ActionType, draft: FluidDraft): FluidDetails 
 export function FluidFields({ type, draft, onChange }: { type: ActionType; draft: FluidDraft; onChange: (value: Partial<FluidDraft>) => void }) {
   const waterOnly = draft.contents === 'WATER_ONLY';
   const noWater = draft.contents === 'COOLANT_PRODUCT' && draft.productForm === 'READY_TO_USE';
+  function changeProduct(value: Partial<FluidDraft>) {
+    const next = { ...draft, ...value };
+    if (!noWater && next.contents === 'COOLANT_PRODUCT' && next.productForm === 'READY_TO_USE') value.waterDetails = '';
+    onChange(value);
+  }
   return <fieldset><legend>Detalhes do líquido de arrefecimento</legend>
     {type === 'FLUID_EXISTING_FILL' && <p>A data e a quilometragem informadas identificam a observação, não a instalação.</p>}
-    <label>{type === 'FLUID_TOP_UP' ? 'Conteúdo adicionado' : 'Conteúdo informado'}<select value={draft.contents} onChange={e => onChange({ contents: e.target.value as FluidContents, waterType: draft.waterType === 'NOT_APPLICABLE' ? 'UNKNOWN' : draft.waterType })}>
+    <label>{type === 'FLUID_TOP_UP' ? 'Conteúdo adicionado' : 'Conteúdo informado'}<select value={draft.contents} onChange={e => changeProduct({ contents: e.target.value as FluidContents, waterType: draft.waterType === 'NOT_APPLICABLE' ? 'UNKNOWN' : draft.waterType })}>
       <option value="UNKNOWN">Desconhecido</option><option value="COOLANT_PRODUCT">Produto de arrefecimento</option><option value="COOLANT_WATER_MIXTURE">Mistura de produto e água</option><option value="WATER_ONLY">Somente água</option><option value="MIXED_OR_UNCERTAIN">Misturado ou incerto</option>
     </select></label>
     {!waterOnly && <>
       <label>Nome do produto (opcional)<input value={draft.product} disabled={draft.productForm === 'NOT_APPLICABLE'} onChange={e => onChange({ product: e.target.value })} /></label>
-      <label>Forma do produto<select value={draft.productForm} onChange={e => onChange({ productForm: e.target.value as ProductForm })}>
+      <label>Forma do produto<select value={draft.productForm} onChange={e => changeProduct({ productForm: e.target.value as ProductForm })}>
         <option value="UNKNOWN">Desconhecida</option><option value="CONCENTRATE">Concentrado</option><option value="READY_TO_USE">Pronto para uso</option><option value="NOT_APPLICABLE">Não se aplica</option>
       </select></label>
       <label>Concentração informada (%)<input inputMode="decimal" value={draft.concentration} onChange={e => onChange({ concentration: e.target.value })} /></label>
