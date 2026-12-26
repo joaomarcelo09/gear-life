@@ -45,7 +45,8 @@ test('scene selection, isolation and replacement retain the Uno component and vi
   const viewport = screen.getByRole('region', { name: 'Visualização do veículo' });
   expect(within(viewport).getByText(/geometria e localização dos componentes aproximadas/)).toBeTruthy();
   expect(viewport.compareDocumentPosition(screen.getByRole('navigation', { name: 'Componentes' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(within(viewport).getByRole('group', { name: 'Controles de câmera da visualização' }).compareDocumentPosition(within(viewport).getByRole('button', { name: 'Explodido' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const camera = await within(viewport).findByRole('group', { name: 'Controles de câmera da visualização' });
+  expect(camera.compareDocumentPosition(within(viewport).getByRole('button', { name: 'Explodido' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Explodido' }));
   fireEvent.click(screen.getByRole('button', { name: 'Cena: uno_oil_filter' }));
   expect(screen.getByRole('button', { name: 'Filtro de óleo · Sem posição' }).getAttribute('aria-pressed')).toBe('true');

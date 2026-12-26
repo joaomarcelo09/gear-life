@@ -33,22 +33,22 @@ test('Uno exported assemblies select independently and retain isolated framing o
   const target = new Vector3();
   const controls = { current: { target, update: vi.fn() } } as unknown as React.RefObject<import('three-stdlib').OrbitControls>;
   camera.position.set(5, 3.5, 5);
-  const view = render(<HatchbackModel scene={model} descriptor={descriptor} selected={undefined} mode="exploded" reduced controls={controls} onSelect={select} resetKey={0} />);
+  const view = render(<HatchbackModel scene={model} descriptor={descriptor} selected={undefined} mode="exploded" reduced={false} controls={controls} onSelect={select} resetKey={0} />);
   for (const [index, mapping] of descriptor.mappings.entries()) {
     fireEvent.click(view.container.querySelectorAll('group')[descriptor.contextNodes.length + index]);
     expect(select).toHaveBeenLastCalledWith(mapping.componentIds[0]);
-    view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={mapping.componentIds[0]} mode="isolated" reduced controls={controls} onSelect={select} resetKey={0} />);
+    view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={mapping.componentIds[0]} mode="isolated" reduced={false} controls={controls} onSelect={select} resetKey={0} />);
     const eye = camera.position.clone();
     const center = target.clone();
     expect(eye.distanceTo(center)).toBeGreaterThan(0);
-    view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={mapping.componentIds[0]} mode="isolated" reduced controls={controls} onSelect={select} resetKey={0} />);
+    view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={mapping.componentIds[0]} mode="isolated" reduced={false} controls={controls} onSelect={select} resetKey={0} />);
     expect(camera.position.equals(eye)).toBe(true);
     expect(target.equals(center)).toBe(true);
-    view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={mapping.componentIds[0]} mode="exploded" reduced controls={controls} onSelect={select} resetKey={0} />);
+    view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={mapping.componentIds[0]} mode="exploded" reduced={false} controls={controls} onSelect={select} resetKey={0} />);
   }
-  view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={undefined} mode="normal" reduced controls={controls} onSelect={select} resetKey={1} />);
+  view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={undefined} mode="normal" reduced={false} controls={controls} onSelect={select} resetKey={1} />);
   const restored = camera.position.clone();
-  view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={undefined} mode="normal" reduced controls={controls} onSelect={select} resetKey={2} />);
+  view.rerender(<HatchbackModel scene={model} descriptor={descriptor} selected={undefined} mode="normal" reduced={false} controls={controls} onSelect={select} resetKey={2} />);
   expect(camera.position.distanceTo(restored)).toBeLessThan(0.00001);
 });
 
