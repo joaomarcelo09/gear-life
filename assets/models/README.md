@@ -18,3 +18,9 @@ Provenance has its own `schemaVersion` (1), `creator`, `origin`, `productionMeth
 4. Pin the catalog templates and versions, map their stable definition IDs, document any shared assemblies and enumerate all remaining IDs as unmapped. Validate the manifest against the actual bundled export and catalog before use. Revalidate after any model, catalog or manifest change.
 
 The hand-authored fixture follows the same exported glTF conventions: `illustrative_panel` is a root mesh node with identity TRS and a +Z explosion offset. It was not exported from Blender; the procedure above applies to future Blender-produced geometry.
+
+## Procedural hatchback illustration
+
+The demo version 4 viewport uses original geometry authored in this project as Three.js box and cylinder primitives in `src/VehicleViewport.tsx` and `src/vehicleScene.ts`. It was created directly in code for this fictional demonstration, without a third-party model, texture, vehicle measurements or reference asset. The translucent body and individually positioned components are illustrative and inexact; they are not fitment or maintenance evidence. The assembly offsets and initial positions are authored locally and no model file or network asset is loaded. Ownership and reuse terms beyond this repository's stated terms have not been established. The future GLB workflow is separate from this procedural illustration.
+
+Graphical verification still requires a desktop with WebGL: orbit and zoom, click each visible assembly, select the corresponding tree entry, reset the camera, repeat exploded and isolated modes, and check reduced motion and context loss. Also verify the native Tauri window at 1024 × 720 and confirm that maintenance remains usable when WebGL is unavailable.

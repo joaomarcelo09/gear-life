@@ -489,3 +489,75 @@ fn correction_records_include_superseded_baselines_for_only_their_vehicle() {
     assert_eq!(records.baselines[0].revision.get(), 1);
     assert_eq!(records.audits.len(), 1);
 }
+
+#[test]
+fn demo_v4_oil_fluid_change_resets_both_profiles_without_changing_v3() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v3.json"))
+        .unwrap();
+    let old = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":3,"nickname":"old","currentKm":100,"readingDate":"2024-02-01","usageProfile":"NORMAL"})), true).unwrap().vehicle.vehicle_id.0;
+    repo.import_catalog(include_str!("../../../fixtures/demo-v4.json"))
+        .unwrap();
+    for (version, vehicle, profile) in [
+        (3, old, "NORMAL"),
+        (4, String::new(), "NORMAL"),
+        (4, String::new(), "SEVERE"),
+    ] {
+        let vehicle = if version == 3 {
+            vehicle
+        } else {
+            repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":4,"nickname":"new","currentKm":100,"readingDate":"2024-02-01","usageProfile":profile})), true).unwrap().vehicle.vehicle_id.0
+        };
+        let components = repo
+            .list_components(&request(json!({"vehicleId":vehicle})))
+            .unwrap();
+        let oil = &components
+            .iter()
+            .find(|c| c.component.component_definition_id.0 == "synthetic-interval")
+            .unwrap()
+            .component
+            .vehicle_component_id
+            .0;
+        repo.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":oil,"type":"FLUID_CHANGE","baselinePrecision":"EXACT"}]}))).unwrap();
+        let projection = repo.component_projection(oil, &date("2024-03-01")).unwrap();
+        if version == 4 {
+            assert_eq!(projection.schedule_baseline.unwrap().km.unwrap().get(), 200);
+        } else {
+            assert!(projection.schedule_baseline.is_none());
+        }
+    }
+}
+
+#[test]
+fn demo_v4_active_sources_match_the_template_and_keep_old_sources() {
+    let old: Value = serde_json::from_str(include_str!("../../../fixtures/demo-v3.json")).unwrap();
+    let new: Value = serde_json::from_str(include_str!("../../../fixtures/demo-v4.json")).unwrap();
+    let template = &new["templates"][0]["template"];
+    for source in old["sources"].as_array().unwrap() {
+        assert!(new["sources"].as_array().unwrap().contains(source));
+    }
+    for rule in new["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| !r["sourceId"].is_null())
+    {
+        let source = new["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["source"]["sourceId"] == rule["sourceId"])
+            .unwrap();
+        for field in [
+            "make",
+            "model",
+            "modelYear",
+            "engine",
+            "body",
+            "market",
+            "variant",
+        ] {
+            assert_eq!(source["vehicle"][field], template[field]);
+        }
+    }
+}

@@ -3,6 +3,7 @@ import { commands, type Contracts, type VehicleSummary } from './commands';
 import { labels } from './CorrectionDetails';
 import { MaintenanceEntry, formatCost } from './Maintenance';
 import { ProjectionDetails, formatProfile } from './Projections';
+import { VehicleViewport } from './VehicleViewport';
 
 type Components = Contracts['list_components'][1]['components'];
 type Data = { vehicleId: string; components: Components; projections: Contracts['get_vehicle_projections'][1]['projections']; history: Contracts['list_maintenance_history'][1]['entries'] };
@@ -110,7 +111,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, upd
           </ul></div>)}
         </section>)}
       </nav>
-      <div className="workspace-viewport" role="region" aria-label="Visualização do veículo"><p>Visualização do modelo indisponível.</p><p>Use a lista para selecionar e registrar cuidados dos componentes.</p></div>
+      <VehicleViewport key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} onSelect={select} />
       <section className="workspace-details" aria-label="Detalhes do componente">
         {!item ? <p>Selecione um componente para ver os detalhes.</p> : <><h3>{item.definition.displayName}</h3><p>{item.definition.system} · {item.definition.position || 'Sem posição'}</p>
           <button type="button" onClick={() => { setShowForm(true); form.current?.querySelector('input')?.focus(); }}>Registrar ação</button>

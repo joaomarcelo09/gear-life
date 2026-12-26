@@ -551,3 +551,39 @@ fn demo_v3_upgrade_keeps_old_vehicles_and_adds_fictional_examples() {
         .iter()
         .any(|p| p.strategy == Strategy::Inspection));
 }
+
+#[test]
+fn demo_v4_upgrade_keeps_pinned_components_and_fictional_profiles() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v3.json"))
+        .unwrap();
+    let old = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":3,"nickname":"old","currentKm":100,"readingDate":"2024-01-01","usageProfile":"NORMAL"})), true).unwrap().vehicle.vehicle_id.0;
+    repo.import_catalog(include_str!("../../../fixtures/demo-v4.json"))
+        .unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v4.json"))
+        .unwrap();
+    let new = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":4,"nickname":"new","currentKm":100,"readingDate":"2024-01-01","usageProfile":"SEVERE"})), true).unwrap().vehicle.vehicle_id.0;
+    assert_eq!(
+        repo.list_components(&request(json!({"vehicleId":old})))
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        repo.list_components(&request(json!({"vehicleId":new})))
+            .unwrap()
+            .len(),
+        10
+    );
+    let projections = repo
+        .vehicle_projections(&new, &CivilDate::parse("2024-02-01").unwrap())
+        .unwrap();
+    assert!(projections
+        .projections
+        .iter()
+        .any(|p| p.strategy == Strategy::OfficialInterval));
+    assert!(projections
+        .projections
+        .iter()
+        .any(|p| p.strategy == Strategy::Inspection));
+}
