@@ -12,7 +12,7 @@ export function parseMeasurement(draft: MeasurementDraft): Measurement | null {
   return { testName: draft.testName.trim(), method: draft.method.trim(), value: Number(draft.value), unit: draft.unit.trim(), conditions: draft.conditions.trim() || null, evidenceReference: draft.evidenceReference.trim() || null, confidence: draft.confidence.trim() || 'UNKNOWN', group: draft.group.trim() || null, fillPeriod: draft.fillPeriod.trim() || null, additions: draft.additions.trim() || null };
 }
 export function MeasurementFields({ value, onChange }: { value: MeasurementDraft; onChange: (value: MeasurementDraft) => void }) {
-  return <fieldset><legend>Teste opcional</legend>{(Object.keys(measurementLabels) as (keyof MeasurementDraft)[]).map(key => <label key={key}>{measurementLabels[key]}<input value={value[key]} onChange={e => onChange({ ...value, [key]: e.target.value })} /></label>)}</fieldset>;
+  return <fieldset><legend>Teste opcional</legend>{(Object.keys(measurementLabels) as (keyof MeasurementDraft)[]).map(key => <label key={key}>{measurementLabels[key]}<input value={value[key]} onChange={e => onChange({ ...value, [key]: e.target.value })} /></label>)}<p>Para indicar que não houve adições intervenientes, informe “nenhuma”.</p></fieldset>;
 }
 export function MeasurementDetails({ measurement }: { measurement?: Measurement | null }) {
   if (!measurement) return null;
@@ -20,5 +20,6 @@ export function MeasurementDetails({ measurement }: { measurement?: Measurement 
 }
 
 export function compatibleMeasurements(a?: Measurement | null, b?: Measurement | null) {
-  return !!(a && b && a.group && a.fillPeriod && a.conditions && a.additions && a.testName === b.testName && a.method === b.method && a.unit === b.unit && a.group === b.group && a.fillPeriod === b.fillPeriod && a.conditions === b.conditions && a.additions === b.additions);
+  const noAdditions = (value?: string | null) => ['none', 'nenhuma'].includes(value?.trim().toLowerCase() ?? '');
+  return !!(a && b && a.group && a.fillPeriod && a.conditions && noAdditions(a.additions) && noAdditions(b.additions) && a.testName === b.testName && a.method === b.method && a.unit === b.unit && a.group === b.group && a.fillPeriod === b.fillPeriod && a.conditions === b.conditions);
 }

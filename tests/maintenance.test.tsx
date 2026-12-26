@@ -39,6 +39,21 @@ test('filters events by the same action and totals only visible costs', () => {
   expect(within(screen.getByRole('list')).getByText('one')).toBeTruthy();
 });
 
+test('filters actions within an event while retaining its full cost', () => {
+  const action = (actionId: string, vehicleComponentId: string, type: 'INSPECTION' | 'REPAIR') => ({ actionId, eventId: 'e', vehicleComponentId, type, findings: actionId, baselinePrecision: 'UNKNOWN' as const, ruleId: null, ruleVersion: null });
+  const entry = { event: { eventId: 'e', vehicleId: 'v', serviceDate: '2024-01-01', km: 1, costCents: 1200, notes: null, evidenceReference: null, createdAt: '', revision: 1 }, actions: [action('one inspection', 'one', 'INSPECTION'), action('one repair', 'one', 'REPAIR'), action('two inspection', 'two', 'INSPECTION')] };
+  render(<HistoryFilters components={components} history={[entry]}>{entries => <ul>{entries.flatMap(item => item.actions.map(item => <li key={item.actionId}>{item.findings}</li>))}</ul>}</HistoryFilters>);
+  fireEvent.change(screen.getByLabelText('Filtrar componente'), { target: { value: 'one' } });
+  fireEvent.change(screen.getByLabelText('Filtrar tipo'), { target: { value: 'INSPECTION' } });
+  expect(screen.getByText('one inspection')).toBeTruthy();
+  expect(screen.queryByText('one repair')).toBeNull();
+  expect(screen.queryByText('two inspection')).toBeNull();
+  expect(screen.getByText(/1 manutenção · 1 com custo informado · Total/).textContent).toContain('12,00');
+  fireEvent.change(screen.getByLabelText('Filtrar componente'), { target: { value: '' } });
+  expect(screen.getByText('two inspection')).toBeTruthy();
+  expect(screen.queryByText('one repair')).toBeNull();
+});
+
 test('keeps fields locked until a pending save finishes', async () => {
   let resolveSave: (value: Contracts['record_maintenance'][1]) => void = () => {};
   vi.spyOn(commands, 'recordMaintenance').mockImplementation(() => new Promise(resolve => { resolveSave = resolve; }));

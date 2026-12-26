@@ -88,7 +88,7 @@ export function HistoryFilters({ components, history, children }: { components: 
   const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const entries = history.filter(({ event, actions }) => (!from || event.serviceDate >= from) && (!to || event.serviceDate <= to) && ((!component && !type) || actions.some(action => (!component || action.vehicleComponentId === component) && (!type || action.type === type))));
+  const entries = history.filter(({ event }) => (!from || event.serviceDate >= from) && (!to || event.serviceDate <= to)).map(entry => ({ ...entry, actions: entry.actions.filter(action => (!component || action.vehicleComponentId === component) && (!type || action.type === type)) })).filter(entry => (!component && !type) || entry.actions.length > 0);
   const costs = entries.filter(({ event }) => event.costCents !== null);
   const total = costs.reduce((sum, { event }) => sum + (event.costCents ?? 0), 0);
   return <><h3>Histórico de manutenções</h3><div className="filters">

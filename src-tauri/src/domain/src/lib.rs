@@ -321,8 +321,23 @@ pub struct Measurement {
     pub fill_period: Option<String>,
     pub additions: Option<String>,
 }
-fn unknown_confidence() -> String { "UNKNOWN".into() }
-model!(MaintenanceAction { measurement: Option<Measurement>, action_id: ActionId, event_id: EventId, vehicle_component_id: VehicleComponentId, r#type: ActionType, findings: Option<String>, baseline_precision: BaselinePrecision, rule_id: Option<RuleId>, rule_version: Option<Version> });
+fn unknown_confidence() -> String {
+    "UNKNOWN".into()
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<Measurement>,
+    pub action_id: ActionId,
+    pub event_id: EventId,
+    pub vehicle_component_id: VehicleComponentId,
+    pub r#type: ActionType,
+    pub findings: Option<String>,
+    pub baseline_precision: BaselinePrecision,
+    pub rule_id: Option<RuleId>,
+    pub rule_version: Option<Version>,
+}
 model!(BaselineDeclaration { baseline_id: BaselineId, vehicle_component_id: VehicleComponentId, purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision, origin: BaselineOrigin, created_at: Timestamp, revision: Revision });
 model!(UserReference {
     reference_id: ReferenceId,
@@ -462,7 +477,11 @@ replacement_model!(MaintenanceEventReplacement { service_date: CivilDate, km: Ki
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MaintenanceActionReplacement {
-    #[serde(default, deserialize_with = "present_measurement", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_measurement",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub measurement: Option<Option<Measurement>>,
     pub vehicle_component_id: VehicleComponentId,
     pub r#type: ActionType,
@@ -471,7 +490,9 @@ pub struct MaintenanceActionReplacement {
     pub rule_id: Option<RuleId>,
     pub rule_version: Option<Version>,
 }
-fn present_measurement<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<Measurement>>, D::Error> {
+fn present_measurement<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<Measurement>>, D::Error> {
     Option::<Measurement>::deserialize(deserializer).map(Some)
 }
 replacement_model!(BaselineDeclarationReplacement { purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision, origin: BaselineOrigin });
@@ -523,12 +544,30 @@ impl RecordOdometerRequest {
 impl Measurement {
     pub fn validate(&self, action_type: ActionType) -> DomainResult<()> {
         if action_type != ActionType::Inspection || !self.value.is_finite() {
-            return Err(error(ErrorCode::InvalidValue, "measurement", "Invalid inspection measurement"));
+            return Err(error(
+                ErrorCode::InvalidValue,
+                "measurement",
+                "Invalid inspection measurement",
+            ));
         }
-        for (value, field) in [(&self.test_name, "testName"), (&self.method, "method"), (&self.unit, "unit"), (&self.confidence, "confidence")] {
+        for (value, field) in [
+            (&self.test_name, "testName"),
+            (&self.method, "method"),
+            (&self.unit, "unit"),
+            (&self.confidence, "confidence"),
+        ] {
             required(value, field)?;
         }
-        for value in [&self.conditions, &self.evidence_reference, &self.group, &self.fill_period, &self.additions].into_iter().flatten() {
+        for value in [
+            &self.conditions,
+            &self.evidence_reference,
+            &self.group,
+            &self.fill_period,
+            &self.additions,
+        ]
+        .into_iter()
+        .flatten()
+        {
             required(value, "measurement")?;
         }
         Ok(())
@@ -547,7 +586,9 @@ impl RecordMaintenanceRequest {
         }
         for action in &self.actions {
             required(&action.vehicle_component_id.0, "actions.vehicleComponentId")?;
-            if let Some(measurement) = &action.measurement { measurement.validate(action.r#type)?; }
+            if let Some(measurement) = &action.measurement {
+                measurement.validate(action.r#type)?;
+            }
         }
         Ok(())
     }
@@ -580,7 +621,9 @@ impl CorrectRecordRequest {
             }
             (EntityType::MaintenanceAction, ReplacementValues::MaintenanceAction(value)) => {
                 required(&value.vehicle_component_id.0, "vehicleComponentId")?;
-                if let Some(Some(measurement)) = &value.measurement { measurement.validate(value.r#type)?; }
+                if let Some(Some(measurement)) = &value.measurement {
+                    measurement.validate(value.r#type)?;
+                }
                 if value.rule_id.is_some() != value.rule_version.is_some() {
                     return Err(error(
                         ErrorCode::InvalidValue,

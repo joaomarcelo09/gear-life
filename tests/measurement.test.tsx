@@ -14,7 +14,9 @@ test('preserves unknown evidence and reported confidence', () => {
 
 test('requires compatible method, conditions and explicit history boundaries', () => {
   expect(compatibleMeasurements(reading, { ...reading, value: 2 })).toBe(true);
+  expect(compatibleMeasurements(reading, { ...reading, additions: 'Nenhuma' })).toBe(true);
   for (const change of [{ method: 'other' }, { unit: 'other' }, { conditions: 'other' }, { fillPeriod: 'other' }, { additions: 'water' }, { group: null }]) expect(compatibleMeasurements(reading, { ...reading, ...change })).toBe(false);
+  for (const additions of ['water', 'unknown', null]) expect(compatibleMeasurements({ ...reading, additions }, { ...reading, additions })).toBe(false);
 });
 
 test('rejects incomplete measurements and allows text-only findings', () => {

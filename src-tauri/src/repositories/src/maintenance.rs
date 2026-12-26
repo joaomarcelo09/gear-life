@@ -85,7 +85,11 @@ impl Repository {
         let mut actions = Vec::new();
         let mut affected = Vec::new();
         for input in &request.actions {
-            if let Some(measurement) = &input.measurement { measurement.validate(input.r#type).map_err(|_| StorageError::InvalidAction)?; }
+            if let Some(measurement) = &input.measurement {
+                measurement
+                    .validate(input.r#type)
+                    .map_err(|_| StorageError::InvalidAction)?;
+            }
             let component: Option<(i64, String, String)> = transaction.query_row("SELECT v.snapshot_id, c.definition_id, v.usage_profile FROM vehicle_components c JOIN vehicles v ON v.id=c.vehicle_id AND v.snapshot_id=c.snapshot_id WHERE c.id=?1 AND v.id=?2", params![input.vehicle_component_id.0, request.vehicle_id.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
             let (snapshot, definition, profile) = component.ok_or(StorageError::InvalidAction)?;
             let data: Option<String> = transaction.query_row("SELECT data FROM catalog_rules WHERE snapshot_id=?1 AND component_id=?2 AND json_extract(data, '$.usageProfile')=?3", params![snapshot, definition, profile], |row| row.get(0)).optional()?;

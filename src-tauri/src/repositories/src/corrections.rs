@@ -177,8 +177,14 @@ fn update_action(
     replacement: &mut Value,
     revision: u64,
 ) -> Result<(), StorageError> {
-    let measurement: Option<gear_life_domain::Measurement> = serde_json::from_value(data["measurement"].clone()).map_err(|_| StorageError::InvalidAction)?;
-    if let Some(measurement) = &measurement { measurement.validate(value.r#type).map_err(|_| StorageError::InvalidAction)?; }
+    let measurement: Option<gear_life_domain::Measurement> =
+        serde_json::from_value(data["measurement"].clone())
+            .map_err(|_| StorageError::InvalidAction)?;
+    if let Some(measurement) = &measurement {
+        measurement
+            .validate(value.r#type)
+            .map_err(|_| StorageError::InvalidAction)?;
+    }
     let (snapshot, rule) = resolve_rule(connection, vehicle, value)?;
     replacement["measurement"] = data["measurement"].clone();
     replacement["ruleId"] = json!(rule.as_ref().map(|rule| &rule.rule_id));

@@ -226,6 +226,17 @@ fn projection_service_keeps_event_date_and_kilometres() {
 }
 
 #[test]
+fn maintenance_action_measurement_roundtrips_without_changing_legacy_shape() {
+    let legacy = json!({"actionId":"a", "eventId":"e", "vehicleComponentId":"c", "type":"INSPECTION", "findings":"ok", "baselinePrecision":"EXACT", "ruleId":null, "ruleVersion":null});
+    let action: MaintenanceAction = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(serde_json::to_value(action).unwrap(), legacy);
+    let mut measured = legacy;
+    measured["measurement"] = json!({"testName":"test", "method":"method", "value":1.5, "unit":"u", "conditions":null, "evidenceReference":null, "confidence":"UNKNOWN", "group":null, "fillPeriod":null, "additions":null});
+    let action: MaintenanceAction = serde_json::from_value(measured.clone()).unwrap();
+    assert_eq!(serde_json::to_value(action).unwrap(), measured);
+}
+
+#[test]
 fn measurements_require_finite_values_and_inspection_context() {
     let base = json!({"vehicleId":"v","serviceDate":"2024-01-01","kilometres":10,"actions":[{"vehicleComponentId":"c","type":"INSPECTION","measurement":{"testName":"test","method":"method","value":1.5,"unit":"unit","confidence":"UNKNOWN"}}]});
     let today = CivilDate::parse("2024-01-02").unwrap();
@@ -233,10 +244,16 @@ fn measurements_require_finite_values_and_inspection_context() {
     assert!(valid.validate(&today).is_ok());
     let mut invalid = base.clone();
     invalid["actions"][0]["measurement"]["method"] = json!(" ");
-    assert!(serde_json::from_value::<RecordMaintenanceRequest>(invalid).unwrap().validate(&today).is_err());
+    assert!(serde_json::from_value::<RecordMaintenanceRequest>(invalid)
+        .unwrap()
+        .validate(&today)
+        .is_err());
     let mut invalid = base;
     invalid["actions"][0]["type"] = json!("REPAIR");
-    assert!(serde_json::from_value::<RecordMaintenanceRequest>(invalid).unwrap().validate(&today).is_err());
+    assert!(serde_json::from_value::<RecordMaintenanceRequest>(invalid)
+        .unwrap()
+        .validate(&today)
+        .is_err());
     let mut nonfinite = valid;
     nonfinite.actions[0].measurement.as_mut().unwrap().value = f64::NAN;
     assert!(nonfinite.validate(&today).is_err());
