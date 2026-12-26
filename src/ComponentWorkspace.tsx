@@ -7,7 +7,7 @@ import { ProjectionDetails, formatProfile } from './Projections';
 type Components = Contracts['list_components'][1]['components'];
 type Data = { vehicleId: string; components: Components; projections: Contracts['get_vehicle_projections'][1]['projections']; history: Contracts['list_maintenance_history'][1]['entries'] };
 
-export function ComponentWorkspace({ vehicle, onClose, onSaved }: { vehicle: VehicleSummary; onClose: () => void; onSaved: () => Promise<void> }) {
+export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, updateVersion = 0 }: { vehicle: VehicleSummary; onClose: () => void; onSaved: () => Promise<void>; onCommitted?: () => void; updateVersion?: number }) {
   const vehicleId = vehicle.vehicle.vehicleId;
   const [loaded, setData] = useState<Data | null>(null);
   const data = loaded?.vehicleId === vehicleId ? loaded : null;
@@ -20,6 +20,8 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved }: { vehicle: Veh
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const request = useRef(0);
+  const operation = useRef(0);
+  const previousUpdate = useRef(updateVersion);
   const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
   const form = useRef<HTMLDivElement>(null);
   const load = useCallback(async () => {
@@ -35,7 +37,12 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved }: { vehicle: Veh
       throw error;
     }
   }, [vehicleId]);
-  useEffect(() => { load().catch(() => {}); return () => { request.current++; }; }, [load]);
+  useEffect(() => { load().catch(() => {}); return () => { request.current++; operation.current++; }; }, [load]);
+  useEffect(() => {
+    if (previousUpdate.current === updateVersion) return;
+    previousUpdate.current = updateVersion;
+    refresh().catch(() => {});
+  }, [updateVersion]);
   const filtered = (data?.components ?? []).filter(({ definition }) => `${definition.system} ${definition.position ?? ''} ${definition.displayName}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const groups: { system: string; positions: { name: string; entries: Components }[] }[] = [];
   for (const entry of filtered) {
@@ -65,23 +72,26 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved }: { vehicle: Veh
     buttons.current[nextId]?.focus();
   }
   async function saved() {
+    const current = ++operation.current;
     setStale(true);
     setRefreshing(true);
-    try { await Promise.all([load(), onSaved()]); }
-    catch (error) { setStale(true); throw error; }
-    finally { setRefreshing(false); }
-    setStale(false);
-    setVersion(value => value + 1);
+    try {
+      await Promise.all([load(), onSaved()]);
+      if (current === operation.current) { setStale(false); setVersion(value => value + 1); }
+    } finally {
+      if (current === operation.current) setRefreshing(false);
+    }
   }
   async function refresh() {
+    const current = ++operation.current;
     setStale(true);
     setRefreshing(true);
-    try { await load(); setStale(false); }
-    finally { setRefreshing(false); }
+    try { await load(); if (current === operation.current) setStale(false); }
+    finally { if (current === operation.current) setRefreshing(false); }
   }
   return <section className="empty-state workspace" aria-label="Explorador de componentes">
     <div className="workspace-heading"><div><h2>Componentes de {vehicle.vehicle.nickname}</h2><p>Perfil: {formatProfile(vehicle.vehicle.usageProfile)} · Modelo versão {vehicle.vehicle.templateVersion}</p></div><button type="button" onClick={onClose}>Fechar explorador</button></div>
-    {error && <p role="alert">{error} <button type="button" onClick={() => { (stale ? saved() : load()).catch(() => {}); }}>Tentar novamente</button></p>}
+    {error && <p role="alert">{error} <button type="button" disabled={refreshing} onClick={() => { (stale ? saved() : load()).catch(() => {}); }}>Tentar novamente</button></p>}
     {stale && refreshing && !error && <p role="status">Atualizando dados...</p>}
     {stale && !refreshing && !error && <p role="alert">Não foi possível atualizar todos os dados. <button type="button" onClick={() => { saved().catch(() => {}); }}>Tentar novamente</button></p>}
     {!data && !error && <p>Carregando componentes...</p>}
@@ -98,7 +108,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved }: { vehicle: Veh
       <section className="workspace-details" aria-label="Detalhes do componente">
         {!item ? <p>Selecione um componente para ver os detalhes.</p> : <><h3>{item.definition.displayName}</h3><p>{item.definition.system} · {item.definition.position || 'Sem posição'}</p>
           <button type="button" onClick={() => { setShowForm(true); form.current?.querySelector('input')?.focus(); }}>Registrar ação</button>
-          {showForm && <div ref={form}><MaintenanceEntry key={selected} vehicleId={vehicleId} components={data.components} busy={busy} setBusy={setBusy} onSaved={saved} refreshVersion={version} initialComponentId={selected} autoFocus /></div>}
+          {showForm && <div ref={form}><MaintenanceEntry key={selected} vehicleId={vehicleId} components={data.components} busy={busy} setBusy={setBusy} onSaved={() => { onCommitted?.(); return saved(); }} refreshVersion={version} initialComponentId={selected} autoFocus /></div>}
           {!stale && <>
           {projection ? <><ProjectionDetails projection={projection} /><p>Último serviço: {projection.latestService ? `${projection.latestService.serviceDate} · ${projection.latestService.km.toLocaleString('pt-BR')} km` : 'Não registrado'}</p></> : <p>Referência e projeção indisponíveis para este componente.</p>}
           <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}</li>)}</ul></li>)}</ul>}

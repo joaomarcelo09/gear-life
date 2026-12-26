@@ -27,6 +27,7 @@ export default function App() {
   const [readingDate, setReadingDate] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [writeVehicle, setWriteVehicle] = useState('');
   const [records, setRecords] = useState<Contracts['correction_records'][1] | null>(null);
   const [components, setComponents] = useState<Contracts['list_components'][1]['components']>([]);
   const [history, setHistory] = useState<Contracts['list_maintenance_history'][1]['entries']>([]);
@@ -40,6 +41,13 @@ export default function App() {
   const currentVehicle = useRef('');
   const garageRequest = useRef(0);
   const vehicleRequests = useRef<Record<string, number>>({});
+  const mutations = useRef<Record<string, number>>({});
+  const [workspaceUpdates, setWorkspaceUpdates] = useState<Record<string, number>>({});
+
+  function committed(vehicleId: string, updateWorkspace = false) {
+    mutations.current[vehicleId] = (mutations.current[vehicleId] ?? 0) + 1;
+    if (updateWorkspace) setWorkspaceUpdates(items => ({ ...items, [vehicleId]: (items[vehicleId] ?? 0) + 1 }));
+  }
 
   function nextVehicleRequest(vehicleId: string) {
     const version = (vehicleRequests.current[vehicleId] ?? 0) + 1;
@@ -123,9 +131,11 @@ export default function App() {
     }
     for (const key of ['notes', 'evidenceReference', 'findings', 'ruleId']) if (values[key] === '') values[key] = null;
     setBusy(true);
+    setWriteVehicle(readingVehicle);
     garageRequest.current++;
     try {
       await commands.correctRecord({ entityType: editing.entityType, entityId: editing.entityId, expectedRevision: editing.expectedRevision, replacementValues: values as ReplacementValues, reason });
+      committed(readingVehicle, true);
       setRefreshVersion(value => value + 1);
       if (currentVehicle.current === readingVehicle) {
         setEditing(null);
@@ -143,7 +153,7 @@ export default function App() {
     } catch (error) {
       const code = (error as { code?: string })?.code;
       setMessage(code === 'REVISION_CONFLICT' ? 'O registro foi alterado. Atualize os registros e tente novamente.' : code === 'CHRONOLOGY_CONFLICT' ? 'A data e a quilometragem contradizem outros registros.' : 'Não foi possível corrigir. Confira os campos, o motivo e a ação selecionada.');
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setWriteVehicle(''); }
   }
   const [backupMessage, setBackupMessage] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
@@ -193,11 +203,16 @@ export default function App() {
     setBusy(true);
     setMessage('');
     garageRequest.current++;
+    setWriteVehicle(readingVehicle);
+    const version = mutations.current[readingVehicle] ?? 0;
     try {
       const result = await commands.recordOdometer({ vehicleId: readingVehicle, readingDate, kilometres: Number(readingKm) });
-      garageRequest.current++;
-      nextVehicleRequest(readingVehicle);
-      setVehicles(items => items.map(item => item.vehicle.vehicleId === readingVehicle ? result.vehicle : item));
+      if ((mutations.current[readingVehicle] ?? 0) === version) {
+        garageRequest.current++;
+        nextVehicleRequest(readingVehicle);
+        setVehicles(items => items.map(item => item.vehicle.vehicleId === readingVehicle ? result.vehicle : item));
+      }
+      committed(readingVehicle, true);
       setRefreshVersion(value => value + 1);
       setReadingVehicle('');
       setReadingKm('');
@@ -206,6 +221,7 @@ export default function App() {
       setMessage('Não foi possível registrar a leitura. Confira a data e a sequência de quilometragens.');
     } finally {
       setBusy(false);
+      setWriteVehicle('');
     }
   }
 
@@ -258,7 +274,7 @@ export default function App() {
     )}
     {state === 'ready' && (
       <>
-        {workspaceVehicle && vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle) && <ComponentWorkspace key={workspaceVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle)!} onClose={() => { garageRequest.current++; setWorkspaceVehicle(''); }} onSaved={() => refreshGarageVehicle(workspaceVehicle)} />}
+        {workspaceVehicle && vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle) && <ComponentWorkspace key={workspaceVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle)!} onClose={() => { garageRequest.current++; setWorkspaceVehicle(''); }} onCommitted={() => committed(workspaceVehicle)} updateVersion={workspaceUpdates[workspaceVehicle] ?? 0} onSaved={() => refreshGarageVehicle(workspaceVehicle)} />}
         <section className="empty-state">
           <h2>Cópia de segurança</h2>
           <p>A cópia contém seus dados locais, que podem incluir informações pessoais. Guarde o arquivo em um local seguro.</p>
@@ -275,7 +291,7 @@ export default function App() {
                   <p>{identity(item.template, demo)}</p>
                   <p>Uso fixado: {formatProfile(item.vehicle.usageProfile)}</p>
                   <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
-                  <button type="button" onClick={() => { selectReadingVehicle(''); setProjectionVehicle(''); setWorkspaceVehicle(item.vehicle.vehicleId); }}>Explorar componentes</button>
+                  <button type="button" disabled={writeVehicle === item.vehicle.vehicleId} onClick={() => { selectReadingVehicle(''); setProjectionVehicle(''); setWorkspaceVehicle(item.vehicle.vehicleId); }}>Explorar componentes</button>
                   <button type="button" onClick={() => { garageRequest.current++; setWorkspaceVehicle(''); if (readingVehicle && readingVehicle !== item.vehicle.vehicleId) selectReadingVehicle(''); setProjectionVehicle(item.vehicle.vehicleId); }}>Ver referências</button>
                   <button type="button" disabled={busy} onClick={() => selectReadingVehicle(item.vehicle.vehicleId)}>Registrar leitura</button>
                   <button type="button" disabled={busy} onClick={() => openRecords(item.vehicle.vehicleId)}>Registros e correções</button>
@@ -305,7 +321,7 @@ export default function App() {
         {activeVehicle && showRecords && records && <section className="empty-state">
           <h2>Registros de {activeVehicle.vehicle.nickname}</h2>
           <button type="button" disabled={busy} onClick={() => retryRefresh(readingVehicle)}>Atualizar registros</button>
-          <MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy} setBusy={setBusy} onSaved={refreshAfterMaintenance} refreshVersion={refreshVersion} />
+          <MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy} setBusy={setBusy} onSaved={vehicleId => { committed(vehicleId); return refreshAfterMaintenance(vehicleId); }} refreshVersion={refreshVersion} />
           <h3>Leituras</h3>
           <ul>{records.readings.map(reading => <li key={reading.readingId}>{reading.readingDate} · {reading.km} km <button type="button" disabled={busy} onClick={() => editRecord('ODOMETER_READING', reading.readingId, reading.revision, { readingDate: reading.readingDate, km: reading.km })}>Corrigir</button></li>)}</ul>
           <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}
