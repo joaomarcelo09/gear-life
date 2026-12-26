@@ -175,7 +175,7 @@ test('details route focuses the selected component and switching protects a draf
 });
 
 test('shows Uno tire positions and records a steering inspection without a model', async () => {
-  const uno = { ...vehicle, vehicle: { ...vehicle.vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 }, template: { ...vehicle.template, templateId: 'synthetic-uno-mille-fire-2003', version: 2, assetId: 'illustrative-uno-mille-fire-2003-v2' } };
+  const uno = { ...vehicle, vehicle: { ...vehicle.vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 }, template: { ...vehicle.template, templateId: 'synthetic-uno-mille-fire-2003', version: 2, assetId: 'unavailable-test-asset' } };
   const entries = [
     ...['FL', 'FR', 'RL', 'RR'].map((position, index) => ({ component: { ...components[0].component, vehicleComponentId: `rim-${index}`, componentDefinitionId: `rim-${index}` }, definition: { ...components[0].definition, displayName: `Roda (aro) ${['dianteira esquerda', 'dianteira direita', 'traseira esquerda', 'traseira direita'][index]}`, position } })),
     ...['FL', 'FR', 'RL', 'RR'].map((position, index) => ({ component: { ...components[0].component, vehicleComponentId: `tire-${index}`, componentDefinitionId: `tire-${index}` }, definition: { ...components[0].definition, displayName: `Pneu ${'ABCD'[index]}`, position } })),
