@@ -466,3 +466,26 @@ fn upgraded_ambiguous_history_does_not_block_independent_writes() {
         .is_err());
     assert!(repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":components[1],"type":"REPLACEMENT"}]}))).is_err());
 }
+
+#[test]
+fn correction_records_include_superseded_baselines_for_only_their_vehicle() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "SEVERE");
+    let (other, _) = create(&mut repository, "SEVERE");
+    let component = &components[1];
+    let baseline = repository.declare_baseline(&request(json!({"vehicleComponentId":component,"purpose":"SERVICE","date":"2024-01-01","km":50,"precision":"APPROXIMATE"}))).unwrap();
+    repository.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":200,"actions":[{"vehicleComponentId":component,"type":"REPLACEMENT","baselinePrecision":"EXACT"}]}))).unwrap();
+    let records = repository.correction_records(&vehicle).unwrap();
+    assert_eq!(records.baselines.len(), 1);
+    assert_eq!(records.baselines[0].baseline_id, baseline.baseline_id);
+    assert!(repository
+        .correction_records(&other)
+        .unwrap()
+        .baselines
+        .is_empty());
+    repository.correct_record(&request(json!({"entityType":"BASELINE_DECLARATION","entityId":baseline.baseline_id.0,"expectedRevision":0,"reason":"correction","replacementValues":{"purpose":"INSTALLATION","date":"2024-01-01","km":50,"precision":"APPROXIMATE","origin":"USER_DECLARATION"}}))).unwrap();
+    let records = repository.correction_records(&vehicle).unwrap();
+    assert_eq!(records.baselines[0].revision.get(), 1);
+    assert_eq!(records.audits.len(), 1);
+}

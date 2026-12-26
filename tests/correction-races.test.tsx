@@ -161,7 +161,7 @@ test('retry after a saved maintenance refreshes garage without another write', a
   failRefresh = false;
   fireEvent.click(screen.getByRole('button', { name: 'Atualizar registros' }));
   await screen.findByText(/120 km/);
-  expect(screen.queryByText(/Manutenção salva, mas não foi possível atualizar/)).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/Manutenção salva, mas não foi possível atualizar/)).toBeNull());
   expect(screen.getByText('Manutenção salva.')).toBeTruthy();
   expect(invoke.mock.calls.filter(([name]) => name === 'record_maintenance')).toHaveLength(1);
 });
@@ -206,4 +206,27 @@ test('history shows service details and Brazilian currency without editing', asy
   expect(screen.getByText(/Constatações: observado/)).toBeTruthy();
   expect(screen.getByText(/Precisão: Exata/)).toBeTruthy();
   expect(screen.getAllByText(/1\.234,56/).length).toBeGreaterThan(0);
+});
+
+
+test('refreshes projections after a committed service even when garage refresh fails', async () => {
+  let saved = false;
+  desktop(() => Promise.resolve({ ...records('v1'), baselines: [] }));
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((name: string, p: any) => {
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Exemplo' } }] });
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [{ vehicleComponentId: 'c', asOfDate: '2024-03-01', trackingState: 'UNKNOWN', scheduleState: 'UNKNOWN', strategy: 'UNKNOWN', baseline: null, scheduleBaseline: null, evidenceClass: 'UNKNOWN', mileageIsStale: false, reference: null, userReference: null, source: null, latestReading: null, latestService: null, latestInspection: null, progress: saved ? 5 : 20, distanceRemainingKm: null, daysRemaining: null, dueDate: null, partialCoverage: false }] });
+    if (name === 'record_maintenance') { saved = true; return Promise.resolve({}); }
+    if (name === 'list_vehicles' && saved) return Promise.reject(new Error('offline'));
+    return original(name, p);
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Ver referências' })[0]);
+  expect(await screen.findByText('Progresso da referência: 20%')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'c' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect(await screen.findByText('Progresso da referência: 5%')).toBeTruthy();
+  expect(await screen.findByText(/Manutenção salva, mas não foi possível atualizar/)).toBeTruthy();
 });

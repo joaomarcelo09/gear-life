@@ -20,7 +20,7 @@ export type EvidenceClass = 'OFFICIAL' | 'TECHNICAL_ESTIMATE' | 'USER_ASSUMPTION
 export type Strategy = 'OFFICIAL_INTERVAL' | 'THEORETICAL_LIFESPAN' | 'INSPECTION' | 'UNKNOWN';
 export type Source = { sourceId: string; title: string; urlOrDocumentId: string; sectionOrPage: string | null; variant: string | null; conditions: string | null; retrievedOn: string; evidenceClass: EvidenceClass; reviewStatus: 'DRAFT' | 'VERIFIED' | 'REJECTED'; notes: string | null };
 export type ProjectionService = { action: MaintenanceAction; serviceDate: string; km: number };
-export type Projection = { vehicleComponentId: string; asOfDate: string; trackingState: 'UNKNOWN' | 'ESTIMATED' | 'TRACKED'; scheduleState: 'UNKNOWN' | 'NOT_DUE' | 'DUE_SOON' | 'DUE' | 'OVERDUE' | 'INSPECTION_REQUIRED'; strategy: Strategy; baseline: Baseline | null; reference: ReferenceRule | null; userReference: { referenceId: string; vehicleComponentId: string; lifespanKm: number; createdAt: string; revision: number } | null; source: Source | null; latestReading: Reading | null; latestService: ProjectionService | null; latestInspection: ProjectionService | null; progress: number | null; distanceRemainingKm: number | null; daysRemaining: number | null; dueDate: string | null; partialCoverage: boolean };
+export type Projection = { vehicleComponentId: string; asOfDate: string; trackingState: 'UNKNOWN' | 'ESTIMATED' | 'TRACKED'; scheduleState: 'UNKNOWN' | 'NOT_DUE' | 'DUE_SOON' | 'DUE' | 'OVERDUE' | 'INSPECTION_REQUIRED'; strategy: Strategy; baseline: Baseline | null; scheduleBaseline: { date: string | null; km: number | null; precision: Precision; declaration: Baseline | null; action: ProjectionService | null } | null; evidenceClass: EvidenceClass; mileageIsStale: boolean; reference: ReferenceRule | null; userReference: { referenceId: string; vehicleComponentId: string; lifespanKm: number; createdAt: string; revision: number } | null; source: Source | null; latestReading: Reading | null; latestService: ProjectionService | null; latestInspection: ProjectionService | null; progress: number | null; distanceRemainingKm: number | null; daysRemaining: number | null; dueDate: string | null; partialCoverage: boolean };
 export type ReplacementValues = { nickname: string; usageProfile: UsageProfile | null } | { readingDate: string; km: number } | { serviceDate: string; km: number; costCents: number | null; notes: string | null; evidenceReference: string | null } | { vehicleComponentId: string; type: ActionType; findings: string | null; baselinePrecision: Precision; ruleId: string | null; ruleVersion: number | null } | { purpose: 'INSTALLATION' | 'SERVICE'; date: string | null; km: number | null; precision: Precision; origin: 'USER_DECLARATION' | 'MAINTENANCE_ACTION' } | { lifespanKm: number };
 export type Contracts = {
   environment: [{}, { demo: boolean }];
@@ -31,10 +31,13 @@ export type Contracts = {
   list_components: [{ vehicleId: string; system?: string | null; search?: string | null }, { components: { component: Component; definition: ComponentDefinition }[] }];
   get_component_projection: [{ vehicleComponentId: string; asOfDate?: string | null }, { projection: Projection }];
   get_vehicle_projections: [{ vehicleId: string; asOfDate?: string | null }, { projections: Projection[]; counts: ComponentCounts }];
+  declare_baseline: [{ vehicleComponentId: string; purpose: 'INSTALLATION' | 'SERVICE'; date: string | null; km: number | null; precision: Precision }, { baseline: Baseline }];
+  set_user_reference: [{ vehicleComponentId: string; lifespanKm: number }, { userReference: NonNullable<Projection['userReference']> }];
+  clear_user_reference: [{ vehicleComponentId: string }, Record<string, never>];
   record_odometer: [{ vehicleId: string; readingDate: string; kilometres: number }, { reading: Reading; vehicle: VehicleSummary }];
   record_maintenance: [{ vehicleId: string; serviceDate: string; kilometres: number; costCents?: number | null; notes?: string | null; evidenceReference?: string | null; actions: { vehicleComponentId: string; type: ActionType; findings?: string | null; baselinePrecision?: Precision | null; ruleId?: string | null; ruleVersion?: number | null }[] }, { event: MaintenanceEvent; actions: MaintenanceAction[]; affectedComponentIds: string[] }];
   list_maintenance_history: [{ vehicleId: string; componentId?: string | null; actionType?: ActionType | null; fromDate?: string | null; toDate?: string | null; pagination?: { offset: number; limit: number } | null }, { entries: { event: MaintenanceEvent; actions: MaintenanceAction[] }[]; totals: { eventCount: number; costCents: number; eventsWithCost: number } }];
-  correction_records: [{ vehicleId: string }, { readings: Reading[]; audits: { auditId: string; entityType: string; entityId: string; priorRevision: number; newRevision: number; priorValues: unknown; newValues: unknown; reason: string; correctedAt: string }[]; actions: { action: MaintenanceAction; revision: number }[] }];
+  correction_records: [{ vehicleId: string }, { readings: Reading[]; audits: { auditId: string; entityType: string; entityId: string; priorRevision: number; newRevision: number; priorValues: unknown; newValues: unknown; reason: string; correctedAt: string }[]; actions: { action: MaintenanceAction; revision: number }[]; baselines: Baseline[] }];
   correct_record: [{ entityType: EntityType; entityId: string; expectedRevision: number; replacementValues: ReplacementValues; reason: string }, { revision: number; auditId: string; affectedEntityIds: string[] }];
   export_backup: [{}, { destination: string; schemaVersion: number; exportedAt: string } | null];
 };
@@ -52,6 +55,9 @@ export const commands = {
   listComponents: (request: Contracts['list_components'][0]) => call('list_components', request),
   getComponentProjection: (request: Contracts['get_component_projection'][0]) => call('get_component_projection', request),
   getVehicleProjections: (request: Contracts['get_vehicle_projections'][0]) => call('get_vehicle_projections', request),
+  declareBaseline: (request: Contracts['declare_baseline'][0]) => call('declare_baseline', request),
+  setUserReference: (request: Contracts['set_user_reference'][0]) => call('set_user_reference', request),
+  clearUserReference: (request: Contracts['clear_user_reference'][0]) => call('clear_user_reference', request),
   recordOdometer: (request: Contracts['record_odometer'][0]) => call('record_odometer', request),
   recordMaintenance: (request: Contracts['record_maintenance'][0]) => call('record_maintenance', request),
   listMaintenanceHistory: (request: Contracts['list_maintenance_history'][0]) => call('list_maintenance_history', request),

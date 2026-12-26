@@ -51,10 +51,12 @@ test('creates a fictional vehicle and records a reading', async () => {
   render(<App />);
   expect(await screen.findByText(/dados fictícios/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Modelo'), { target: { value: '0' } });
+  fireEvent.change(screen.getByLabelText('Perfil de uso'), { target: { value: 'NORMAL' } });
   fireEvent.change(screen.getByLabelText('Apelido'), { target: { value: 'Meu carro' } });
   fireEvent.change(screen.getByLabelText('Quilometragem atual'), { target: { value: '100' } });
   fireEvent.change(screen.getByLabelText('Data da leitura'), { target: { value: '2024-01-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Adicionar veículo' }));
+  expect(invoke).toHaveBeenCalledWith('create_vehicle', expect.objectContaining({ request: expect.objectContaining({ usageProfile: 'NORMAL' }) }));
   fireEvent.click(await screen.findByRole('button', { name: 'Registrar leitura' }));
   const readingForm = within(screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!);
   fireEvent.change(readingForm.getByLabelText('Quilometragem'), { target: { value: '120' } });
