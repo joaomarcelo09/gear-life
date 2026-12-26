@@ -83,3 +83,14 @@ test('unfiltered history retains events without actions and formats zero cost', 
   fireEvent.change(screen.getByLabelText('Filtrar componente'), { target: { value: 'one' } });
   expect(screen.getByText('0 visíveis')).toBeTruthy();
 });
+
+test('saves a sourced inspection measurement with unknown confidence', async () => {
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Contracts['record_maintenance'][1]);
+  render(<MaintenanceEntry vehicleId="v" components={components} busy={false} setBusy={() => {}} onSaved={async () => {}} />);
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  for (const [label, value] of [['Nome do teste', 'Teste'], ['Método', 'Método A'], ['Valor medido', '2.5'], ['Unidade', 'u'], ['Referência da evidência', 'Relatório']]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ actions: [expect.objectContaining({ measurement: expect.objectContaining({ testName: 'Teste', method: 'Método A', value: 2.5, unit: 'u', evidenceReference: 'Relatório', confidence: 'UNKNOWN' }) })] })));
+});

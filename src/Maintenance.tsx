@@ -1,13 +1,14 @@
+import { emptyMeasurement, MeasurementFields, parseMeasurement, type MeasurementDraft } from './Measurement';
 import { errorMessage } from './errors';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { commands, type ActionType, type Contracts, type Precision } from './commands';
 import { labels } from './CorrectionDetails';
 
 type Components = Contracts['list_components'][1]['components'];
-type Action = { vehicleComponentId: string; type: ActionType; findings: string; baselinePrecision: Precision };
+type Action = { vehicleComponentId: string; type: ActionType; findings: string; baselinePrecision: Precision; measurement: MeasurementDraft };
 const types: ActionType[] = ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAIR', 'LUBRICATION'];
 const precisions: Precision[] = ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
-const blankAction = (): Action => ({ vehicleComponentId: '', type: 'INSPECTION', findings: '', baselinePrecision: 'UNKNOWN' });
+const blankAction = (): Action => ({ vehicleComponentId: '', type: 'INSPECTION', findings: '', baselinePrecision: 'UNKNOWN', measurement: emptyMeasurement() });
 
 export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved, refreshVersion = 0, initialComponentId = '', autoFocus = false, startWrite, endWrite }: { startWrite?: () => boolean; endWrite?: () => void; autoFocus?: boolean; initialComponentId?: string; vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void>; refreshVersion?: number }) {
   const [date, setDate] = useState('');
@@ -34,11 +35,14 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
     const cents = match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
     if (cents !== null && !Number.isSafeInteger(cents)) { setError('O custo é muito alto.'); return; }
     if (!actions.length || actions.some(action => !action.vehicleComponentId)) { setError('Selecione o componente de cada ação.'); return; }
+    let prepared: ReturnType<typeof parseMeasurement>[];
+    try { prepared = actions.map(action => { const measurement = parseMeasurement(action.measurement); if (measurement && action.type !== 'INSPECTION') throw new Error('O teste só pode ser associado a uma inspeção.'); return measurement; }); }
+    catch (error) { setError((error as Error).message); return; }
     if (startWrite && !startWrite()) return;
     setBusy(true);
     setError('');
     try {
-      await commands.recordMaintenance({ vehicleId, serviceDate: date, kilometres: Number(km), costCents: cents, notes: notes.trim() || null, evidenceReference: evidence.trim() || null, actions: actions.map(action => ({ ...action, findings: action.findings.trim() || null })) });
+      await commands.recordMaintenance({ vehicleId, serviceDate: date, kilometres: Number(km), costCents: cents, notes: notes.trim() || null, evidenceReference: evidence.trim() || null, actions: actions.map((action, index) => ({ ...action, measurement: prepared[index], findings: action.findings.trim() || null })) });
     } catch (err) {
       const issue = err as { code?: string; field?: string };
       setError(errorMessage(err, `Não foi possível salvar. Confira ${issue.field ? labels[issue.field] ?? 'os campos' : 'os campos'} e tente novamente.`));
@@ -63,6 +67,7 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
           <label>Componente da ação<select required value={action.vehicleComponentId} onChange={e => update(index, { vehicleComponentId: e.target.value })}><option value="">Selecione</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}{item.definition.position ? ` · ${item.definition.position}` : ''} · {item.definition.system}{components.filter(other => other.definition.displayName === item.definition.displayName && other.definition.position === item.definition.position && other.definition.system === item.definition.system).length > 1 && ` · ${item.component.vehicleComponentId}`}</option>)}</select></label>
           <label>Tipo da ação<select value={action.type} onChange={e => update(index, { type: e.target.value as ActionType })}>{types.map(type => <option key={type} value={type}>{labels[type]}</option>)}</select></label>
           <label>Constatações da ação<input value={action.findings} onChange={e => update(index, { findings: e.target.value })} /></label>
+          {action.type === 'INSPECTION' && <MeasurementFields value={action.measurement} onChange={measurement => update(index, { measurement })} />}
           <label>Precisão da referência<select value={action.baselinePrecision} onChange={e => update(index, { baselinePrecision: e.target.value as Precision })}>{precisions.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
           <button type="button" disabled={actions.length === 1} onClick={() => setActions(items => items.filter((_, i) => i !== index))}>Remover ação {index + 1}</button>
         </fieldset>)}
