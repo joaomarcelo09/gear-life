@@ -8,9 +8,15 @@ export type Editor = { entityType: EntityType; entityId: string; expectedRevisio
 
 export const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
 
+const positionLabels: Record<string, string> = { FL: 'Dianteira esquerda', FR: 'Dianteira direita', RL: 'Traseira esquerda', RR: 'Traseira direita' };
+
+export function positionLabel(position: string | null | undefined) {
+  return position ? positionLabels[position] || position : 'Sem posição';
+}
+
 export function componentLabel(definition: { displayName: string; position?: string | null } | undefined) {
   if (!definition) return 'Componente indisponível';
-  return `${definition.displayName}${definition.position ? ` · ${definition.position}` : ''}`;
+  return `${definition.displayName}${definition.position ? ` · ${positionLabel(definition.position)}` : ''}`;
 }
 
 function label(value: string): string {

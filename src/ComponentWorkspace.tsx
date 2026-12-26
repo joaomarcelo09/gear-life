@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { commands, type Contracts, type VehicleSummary } from './commands';
-import { labels } from './CorrectionDetails';
+import { labels, positionLabel } from './CorrectionDetails';
 import { MaintenanceEntry, formatCost } from './Maintenance';
 import { ProjectionDetails, formatProfile } from './Projections';
 import { VehicleViewport } from './VehicleViewport';
@@ -48,12 +48,12 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
     previousUpdate.current = updateVersion;
     refresh().catch(() => {});
   }, [updateVersion]);
-  const filtered = (data?.components ?? []).filter(({ definition }) => `${definition.system} ${definition.position ?? ''} ${definition.displayName}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const filtered = (data?.components ?? []).filter(({ definition }) => `${definition.system} ${definition.position ?? ''} ${positionLabel(definition.position)} ${definition.displayName}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const groups: { system: string; positions: { name: string; entries: Components }[] }[] = [];
   for (const entry of filtered) {
     let group = groups.find(value => value.system === entry.definition.system);
     if (!group) { group = { system: entry.definition.system, positions: [] }; groups.push(group); }
-    const name = entry.definition.position || 'Sem posição';
+    const name = positionLabel(entry.definition.position);
     let position = group.positions.find(value => value.name === name);
     if (!position) { position = { name, entries: [] }; group.positions.push(position); }
     position.entries.push(entry);
@@ -122,7 +122,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
         </section>)}
       </nav>
       <section ref={details} tabIndex={-1} className="workspace-details" aria-label="Detalhes do componente">
-        {!item ? <p>Selecione um componente para ver os detalhes.</p> : <><h3>{item.definition.displayName}</h3><p>{item.definition.system} · {item.definition.position || 'Sem posição'}</p>
+        {!item ? <p>Selecione um componente para ver os detalhes.</p> : <><h3>{item.definition.displayName}</h3><p>{item.definition.system} · {positionLabel(item.definition.position)}</p>
           <button type="button" onClick={() => { setShowForm(true); form.current?.querySelector('input')?.focus(); }}>Registrar ação</button>
           {showForm && <div ref={form} onChangeCapture={() => { dirty.current = true; onDirtyChange?.(true); }} onClickCapture={event => { if ((event.target as HTMLElement).closest('button[type="button"]')) { dirty.current = true; onDirtyChange?.(true); } }}><MaintenanceEntry key={selected} vehicleId={vehicleId} components={data.components} busy={busy || refreshing} setBusy={setBusy} startWrite={startWrite} endWrite={endWrite} onSaved={() => { dirty.current = false; if (mounted.current) onDirtyChange?.(false); onCommitted?.(); return saved(); }} refreshVersion={version} initialComponentId={selected} autoFocus /></div>}
           {!stale && <>

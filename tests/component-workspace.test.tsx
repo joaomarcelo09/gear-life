@@ -173,3 +173,28 @@ test('details route focuses the selected component and switching protects a draf
   expect((screen.getByLabelText('Observações') as HTMLTextAreaElement).value).toBe('rascunho');
   expect(screen.getByRole('button', { name: 'Roda · Esquerda' }).getAttribute('aria-pressed')).toBe('true');
 });
+
+test('shows Uno tire positions and records a steering inspection without a model', async () => {
+  const uno = { ...vehicle, vehicle: { ...vehicle.vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 }, template: { ...vehicle.template, templateId: 'synthetic-uno-mille-fire-2003', version: 2, assetId: 'illustrative-uno-mille-fire-2003-v2' } };
+  const entries = [
+    ...['FL', 'FR', 'RL', 'RR'].map((position, index) => ({ component: { ...components[0].component, vehicleComponentId: `tire-${index}`, componentDefinitionId: `tire-${index}` }, definition: { ...components[0].definition, displayName: `Pneu ${'ABCD'[index]}`, position } })),
+    { component: { ...components[0].component, vehicleComponentId: 'steering', componentDefinitionId: 'steering' }, definition: { ...components[0].definition, displayName: 'Caixa de direção', system: 'Direção', position: '' } },
+  ];
+  vi.spyOn(commands, 'listComponents').mockResolvedValue({ components: entries });
+  vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue({ projections: [], counts: vehicle.componentCounts });
+  vi.spyOn(commands, 'listMaintenanceHistory').mockResolvedValue({ entries: [], totals: { eventCount: 0, costCents: 0, eventsWithCost: 0 } });
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Awaited<ReturnType<typeof commands.recordMaintenance>>);
+  render(<ComponentWorkspace vehicle={uno} onClose={() => {}} onSaved={async () => {}} />);
+  expect(await screen.findByText('Visualização do modelo indisponível.')).toBeTruthy();
+  for (const [index, position] of ['Dianteira esquerda', 'Dianteira direita', 'Traseira esquerda', 'Traseira direita'].entries()) {
+    expect(screen.getByRole('button', { name: `Pneu ${'ABCD'[index]} · ${position}` })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Caixa de direção · Sem posição' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-02-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Tipo da ação'), { target: { value: 'INSPECTION' } });
+  fireEvent.change(screen.getByLabelText('Constatações da ação'), { target: { value: 'Folga observada' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ actions: [expect.objectContaining({ vehicleComponentId: 'steering', type: 'INSPECTION', findings: 'Folga observada' })] })));
+});

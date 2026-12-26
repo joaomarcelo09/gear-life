@@ -1,3 +1,4 @@
+import { positionLabel } from './CorrectionDetails';
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -157,6 +158,6 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
       {modelDescriptor && <p>Use Explodido para revelar e selecionar peças que ficam ocultas pela carroceria.</p>}
       <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>
     </> : <>{(!modelDescriptor || modelFailed || failed) && <p>Visualização do modelo indisponível.</p>}<p>Use a lista para selecionar e registrar cuidados dos componentes.</p></>}
-    {unmapped.length > 0 && <details><summary>Componentes sem representação ({unmapped.length})</summary><ul>{unmapped.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" onClick={() => onSelect(entry.component.vehicleComponentId)}>Selecionar sem representação: {entry.definition.displayName} · {entry.definition.position || 'Sem posição'}</button></li>)}</ul></details>}
+    {unmapped.length > 0 && <details><summary>Componentes sem representação ({unmapped.length})</summary><ul>{unmapped.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" onClick={() => onSelect(entry.component.vehicleComponentId)}>Selecionar sem representação: {entry.definition.displayName} · {positionLabel(entry.definition.position)}</button></li>)}</ul></details>}
   </div>;
 }
