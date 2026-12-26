@@ -436,20 +436,37 @@ fn uno_service_manifest_matches_export_and_catalog() {
 
 #[test]
 fn uno_v2_manifest_matches_export_and_inventory() {
-    let mut catalog: Value = serde_json::from_str(include_str!("../../../fixtures/demo-v6.json")).unwrap();
+    let mut catalog: Value =
+        serde_json::from_str(include_str!("../../../fixtures/demo-v6.json")).unwrap();
     let templates = catalog["templates"].as_array_mut().unwrap();
-    let template = templates.iter_mut().find(|item| item["template"]["templateId"] == "synthetic-uno-mille-fire-2003").unwrap();
+    let template = templates
+        .iter_mut()
+        .find(|item| item["template"]["templateId"] == "synthetic-uno-mille-fire-2003")
+        .unwrap();
     template["template"]["version"] = 2.into();
     template["template"]["assetId"] = "illustrative-uno-mille-fire-2003-v2".into();
-    let manifest = ModelManifest::parse(include_str!("../../../../assets/models/uno-2003-v2/uno-2003-v2.manifest.json")).unwrap();
+    let manifest = ModelManifest::parse(include_str!(
+        "../../../../assets/models/uno-2003-v2/uno-2003-v2.manifest.json"
+    ))
+    .unwrap();
     let components = catalog["components"].as_array_mut().unwrap();
-    for item in components.iter_mut().filter(|item| item["definition"]["templateId"] == "synthetic-uno-mille-fire-2003") {
+    for item in components
+        .iter_mut()
+        .filter(|item| item["definition"]["templateId"] == "synthetic-uno-mille-fire-2003")
+    {
         item["definition"]["templateVersion"] = 2.into();
     }
-    let prototype = components.iter().find(|item| item["definition"]["componentDefinitionId"] == "synthetic-uno-oil-filter").unwrap().clone();
+    let prototype = components
+        .iter()
+        .find(|item| item["definition"]["componentDefinitionId"] == "synthetic-uno-oil-filter")
+        .unwrap()
+        .clone();
     for mapping in &manifest.mappings {
         let id = &mapping.component_ids[0];
-        if components.iter().any(|item| item["definition"]["componentDefinitionId"] == id.as_str()) {
+        if components
+            .iter()
+            .any(|item| item["definition"]["componentDefinitionId"] == id.as_str())
+        {
             continue;
         }
         let mut item = prototype.clone();
@@ -459,9 +476,16 @@ fn uno_v2_manifest_matches_export_and_inventory() {
         components.push(item);
     }
     let catalog = Catalog::parse(&catalog.to_string()).unwrap();
-    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/models/uno-2003-v2");
+    let bundle =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/models/uno-2003-v2");
     assert_eq!(manifest.mappings.len(), 18);
-    assert_eq!(manifest.validate(&catalog, &bundle).unwrap().unmapped_components, vec!["synthetic-uno-coolant", "synthetic-uno-engine-oil"]);
+    assert_eq!(
+        manifest
+            .validate(&catalog, &bundle)
+            .unwrap()
+            .unmapped_components,
+        vec!["synthetic-uno-coolant", "synthetic-uno-engine-oil"]
+    );
     let mut invalid = manifest.clone();
     invalid.mappings[0].node = "missing".into();
     assert!(invalid.validate(&catalog, &bundle).is_err());

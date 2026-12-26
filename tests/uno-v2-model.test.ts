@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { Box3, PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3 } from 'three';
+import { Box3, Object3D, PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import modelData from '../assets/models/uno-2003-v2/uno-2003-v2.glb?url&inline';
 import { availableMappings } from '../src/HatchbackModel';
@@ -40,7 +40,7 @@ test('vehicle assignment resolves tire slots without modifying shared mappings',
   expect(mappingsForVehicle(mappings, { ...assignments, fr: 'other' })).toBe(mappings);
 });
 
-test('exploded parts have separate bounds and respond to raycasts', async () => {
+test('exploded parts have separate bounds and restore their positions', async () => {
   const scene = await model();
   const mappings = resolveModel(vehicle)!.model!.manifest.mappings;
   const bounds = mappings.map(mapping => {
@@ -50,10 +50,6 @@ test('exploded parts have separate bounds and respond to raycasts', async () => 
     node.position.fromArray(mapping.explosionOffset);
     node.updateMatrixWorld(true);
     const box = new Box3().setFromObject(node);
-    const center = box.getCenter(new Vector3());
-    const size = box.getSize(new Vector3());
-    const origins = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
-    expect(origins.some(direction => new Raycaster(center.clone().addScaledVector(direction, size.length() + 1), direction.clone().negate()).intersectObject(node, true).length > 0)).toBe(true);
     node.position.set(0, 0, 0);
     node.updateMatrixWorld(true);
     expect(new Box3().setFromObject(node).equals(original)).toBe(true);
@@ -63,7 +59,7 @@ test('exploded parts have separate bounds and respond to raycasts', async () => 
 });
 
 
-test('all road assemblies and thermostat can be picked from the initial exploded view', async () => {
+test('all assemblies can be picked from the initial exploded view', async () => {
   const scene = await model();
   const mappings = resolveModel(vehicle)!.model!.manifest.mappings;
   const targets = new Map(mappings.map(mapping => {
@@ -82,12 +78,12 @@ test('all road assemblies and thermostat can be picked from the initial exploded
   for (let y = 0; y < 291; y++) {
     for (let x = 0; x < 426; x++) {
       ray.setFromCamera(new Vector2(2 * x / 426 - 1, 1 - 2 * y / 291), camera);
-      let node = ray.intersectObject(scene, true)[0]?.object;
+      let node: Object3D | undefined = ray.intersectObject(scene, true)[0]?.object;
       while (node && !targets.has(node)) node = node.parent ?? undefined;
       if (node) picked.add(targets.get(node)!);
     }
   }
-  for (const name of ['uno_rim_fl', 'uno_rim_fr', 'uno_rim_rl', 'uno_rim_rr', 'uno_tire_fl', 'uno_tire_fr', 'uno_tire_rl', 'uno_tire_rr', 'uno_thermostat']) {
-    expect(picked.has(name), name).toBe(true);
+  for (const mapping of mappings) {
+    expect(picked.has(mapping.node), mapping.node).toBe(true);
   }
 });

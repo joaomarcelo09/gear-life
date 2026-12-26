@@ -27,7 +27,7 @@ test('Uno exported assemblies select independently and retain isolated framing o
   const binary = atob(data.slice(data.indexOf(',') + 1));
   const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
   const model = (await new GLTFLoader().parseAsync(bytes.buffer, '')).scene;
-  const bundle = modelRegistry.find(item => item.templateId === 'synthetic-uno-mille-fire-2003')!.model!;
+  const bundle = modelRegistry.find(item => item.templateId === 'synthetic-uno-mille-fire-2003' && item.version === 1 && item.assetId === 'illustrative-uno-mille-fire-2003')!.model!;
   const descriptor = { mappings: bundle.manifest.mappings, contextNodes: bundle.contextNodes };
   const select = vi.fn();
   const target = new Vector3();
