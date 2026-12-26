@@ -1,0 +1,298 @@
+{
+  "schemaVersion": 1,
+  "assetId": "fictional-hatchback",
+  "modelPath": "hatchback.glb",
+  "compatibleTemplates": [
+    {
+      "templateId": "synthetic-fictional-template",
+      "version": 5
+    }
+  ],
+  "mappings": [
+    {
+      "node": "engine",
+      "componentIds": [
+        "synthetic-component"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1.2,
+        1.3,
+        0
+      ]
+    },
+    {
+      "node": "oil_filter",
+      "componentIds": [
+        "synthetic-component-two"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1.1,
+        0.5,
+        1.3
+      ]
+    },
+    {
+      "node": "oil",
+      "componentIds": [
+        "synthetic-interval"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1.1,
+        0.4,
+        -1.3
+      ]
+    },
+    {
+      "node": "brakes",
+      "componentIds": [
+        "synthetic-inspection"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.4,
+        0,
+        1.3
+      ]
+    },
+    {
+      "node": "wheel_fl",
+      "componentIds": [
+        "synthetic-wheel-fl"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.7,
+        0,
+        -1.4
+      ]
+    },
+    {
+      "node": "wheel_fr",
+      "componentIds": [
+        "synthetic-wheel-fr"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.7,
+        0,
+        1.4
+      ]
+    },
+    {
+      "node": "wheel_rl",
+      "componentIds": [
+        "synthetic-wheel-rl"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.7,
+        0,
+        -1.4
+      ]
+    },
+    {
+      "node": "wheel_rr",
+      "componentIds": [
+        "synthetic-wheel-rr"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.7,
+        0,
+        1.4
+      ]
+    },
+    {
+      "node": "battery",
+      "componentIds": [
+        "synthetic-battery"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0,
+        1.2,
+        -1.3
+      ]
+    }
+  ],
+  "unmappedComponents": [
+    "synthetic-unmapped"
+  ],
+  "provenance": {
+    "schemaVersion": 1,
+    "creator": "OpenAI Codex",
+    "origin": "Original geometry created for Gear Life at the user’s request; no external models or textures were used.",
+    "productionMethod": "Procedurally authored in Blender using create_hatchback.py and exported as glTF 2.0.",
+    "rights": {
+      "kind": "OWNERSHIP_UNSPECIFIED",
+      "details": "Original output created for use in this project at the user’s request; no third-party asset or separate license is involved. Ownership and further reuse terms have not been established.",
+      "attribution": "No third-party attribution is required; creator recorded above."
+    },
+    "alterations": []
+  }
+}

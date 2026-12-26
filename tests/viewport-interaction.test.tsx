@@ -29,3 +29,38 @@ test('unmapped selection exits isolation permanently and keyboard controls are d
   expect(fireEvent.keyDown(camera, { key: 'ArrowLeft' })).toBe(false);
   expect(fireEvent.keyDown(camera, { key: '+' })).toBe(false);
 });
+
+test('a failed bundled model keeps the illustrative controls and selection available', async () => {
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, _load, _progress, error) => { error?.(new Error('corrupt model')); return undefined as never; });
+  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 5 } } as VehicleSummary;
+  const components = [{ component: { vehicleComponentId: 'unmapped' }, definition: { componentDefinitionId: 'synthetic-unmapped', displayName: 'Outro', position: '' } }] as Contracts['list_components'][1]['components'];
+  const onSelect = vi.fn();
+  render(<VehicleViewport vehicle={vehicle} components={components} selected="unmapped" onSelect={onSelect} />);
+  expect(await screen.findByText('Modelo indisponível; exibindo ilustração alternativa.')).toBeTruthy();
+  fireEvent.click(screen.getByText('Componentes sem representação (1)'));
+  fireEvent.click(screen.getByRole('button', { name: 'Selecionar sem representação: Outro · Sem posição' }));
+  expect(onSelect).toHaveBeenCalledWith('unmapped');
+  vi.restoreAllMocks();
+});
+
+test('a missing model assembly remains selectable from the fallback list', async () => {
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  const { BoxGeometry, Group, Mesh, MeshBasicMaterial } = await import('three');
+  const scene = new Group();
+  for (const name of ['body_shell', 'engine']) {
+    const node = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    node.name = name;
+    scene.add(node);
+  }
+  vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, load) => { load?.({ scene } as never); return undefined as never; });
+  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 5 } } as VehicleSummary;
+  const components = [{ component: { vehicleComponentId: 'oil' }, definition: { componentDefinitionId: 'synthetic-interval', displayName: 'Óleo', position: 'Dianteiro' } }] as Contracts['list_components'][1]['components'];
+  const onSelect = vi.fn();
+  render(<VehicleViewport vehicle={vehicle} components={components} selected="oil" onSelect={onSelect} />);
+  expect((screen.getByRole('button', { name: 'Isolar selecionado' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText('Componentes sem representação (1)'));
+  fireEvent.click(screen.getByRole('button', { name: 'Selecionar sem representação: Óleo · Dianteiro' }));
+  expect(onSelect).toHaveBeenCalledWith('oil');
+  vi.restoreAllMocks();
+});

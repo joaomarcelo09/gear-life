@@ -356,3 +356,26 @@ fn exported_transform_is_validated_before_comparison() {
     model["nodes"][0]["rotation"] = json!([0, 0, 0, 1.000009]);
     assert!(validate_model(&model, None, false, &m).is_err());
 }
+
+#[test]
+fn bundled_hatchback_matches_its_demo_catalog() {
+    let catalog = Catalog::parse(include_str!("../../../fixtures/demo-v5.json")).unwrap();
+    let manifest = ModelManifest::parse(include_str!(
+        "../../../../assets/models/hatchback.manifest.json"
+    ))
+    .unwrap();
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/models");
+    assert_eq!(
+        manifest
+            .validate(&catalog, &bundle)
+            .unwrap()
+            .unmapped_components,
+        vec!["synthetic-unmapped"]
+    );
+    let mut missing = manifest.clone();
+    missing.model_path = "missing.glb".into();
+    assert!(missing.validate(&catalog, &bundle).is_err());
+    let mut broken = manifest.clone();
+    broken.mappings[0].node = "missing".into();
+    assert!(broken.validate(&catalog, &bundle).is_err());
+}

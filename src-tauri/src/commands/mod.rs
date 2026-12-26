@@ -84,7 +84,7 @@ impl Database {
             let mut opened = Repository::open(path).map_err(|_| storage())?;
             if self.demo {
                 opened
-                    .import_catalog(include_str!("../../fixtures/demo-v4.json"))
+                    .import_catalog(include_str!("../../fixtures/demo-v5.json"))
                     .map_err(|_| storage())?;
             }
             *repository = Some(opened);
