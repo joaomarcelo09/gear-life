@@ -11,11 +11,29 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Gear Life", "width": 1024, "height": 720, "minWidth": 320, "minHeight": 480 }
+      {
+        "label": "main",
+        "title": "Gear Life",
+        "width": 1024,
+        "height": 720,
+        "minWidth": 320,
+        "minHeight": 480
+      }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self'; img-src 'self' asset:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
-  "bundle": { "active": false }
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "icon": [
+      "icons/launcher.png"
+    ],
+    "category": "Utility",
+    "shortDescription": "Local vehicle maintenance tracker",
+    "longDescription": "Track vehicle maintenance, readings, history and projections locally."
+  }
 }
