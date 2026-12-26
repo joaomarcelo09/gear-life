@@ -583,6 +583,14 @@ pub struct CoolantReference {
     pub interval_months: Option<IntervalMonths>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredCoolantComparison {
+    pub id: String,
+    pub reference: CoolantReference,
+    pub revision: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoolantRule {
     pub rule: ReferenceRule,
@@ -626,6 +634,7 @@ pub struct CoolantComparison {
     pub reference: CoolantReference,
     pub evidence_class: EvidenceClass,
     pub interval: CoolantInterval,
+    pub unrepresentable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -635,9 +644,35 @@ pub struct CoolantProjection {
     pub reading_date: Option<CivilDate>,
     pub mileage_is_stale: bool,
     pub official: Option<CoolantInterval>,
+    pub eligibility: CoolantEligibility,
+    pub fill: Option<ProjectionService>,
+    pub additions: Vec<ProjectionService>,
     pub official_rule: Option<ReferenceRule>,
     pub official_source: Option<Source>,
     pub comparisons: Vec<CoolantComparison>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CoolantEligibility {
+    NoRule,
+    RuleMismatch,
+    MissingFullChange,
+    FillMismatch,
+    AmbiguousAddition,
+    IncompatibleAddition,
+    Applicable,
+    Unrepresentable,
+}
+
+fn same_fluid_characteristics(a: &FluidDetails, b: &FluidDetails) -> bool {
+    a.contents == b.contents
+        && a.product == b.product
+        && a.product_form == b.product_form
+        && a.concentration_percent == b.concentration_percent
+        && a.concentration_basis == b.concentration_basis
+        && a.water_type == b.water_type
+        && a.water_details == b.water_details
 }
 
 fn coolant_interval(
@@ -712,7 +747,7 @@ fn coolant_rule_applies(
     input: &CoolantProjectionInput,
     history: &CoolantHistory,
     candidate: &CoolantRule,
-) -> bool {
+) -> CoolantEligibility {
     let rule = &candidate.rule;
     let source = &candidate.source;
     if candidate.template_id != input.template_id
@@ -737,16 +772,20 @@ fn coolant_rule_applies(
         || candidate.fill.operation != FluidOperation::FullChange
         || candidate.fill.validate().is_err()
     {
-        return false;
+        return CoolantEligibility::RuleMismatch;
     }
     let Some(base) = &history.full_change else {
-        return false;
+        return CoolantEligibility::MissingFullChange;
     };
     let Some(action) = &base.action else {
-        return false;
+        return CoolantEligibility::FillMismatch;
     };
-    if action.action.fluid_details.as_ref() != Some(&candidate.fill) {
-        return false;
+    if !action.action.fluid_details.as_ref().is_some_and(|details| {
+        details.operation == FluidOperation::FullChange
+            && details.validate().is_ok()
+            && same_fluid_characteristics(details, &candidate.fill)
+    }) {
+        return CoolantEligibility::FillMismatch;
     }
     for addition in input
         .history
@@ -758,7 +797,7 @@ fn coolant_rule_applies(
             continue;
         }
         if addition.service_date == action.service_date && addition.km == action.km {
-            return false;
+            return CoolantEligibility::AmbiguousAddition;
         }
         if !addition
             .action
@@ -767,13 +806,17 @@ fn coolant_rule_applies(
             .is_some_and(|details| {
                 details.operation == FluidOperation::TopUp
                     && details.validate().is_ok()
-                    && candidate.compatible_additions.contains(details)
+                    && candidate.compatible_additions.iter().any(|allowed| {
+                        allowed.operation == FluidOperation::TopUp
+                            && allowed.validate().is_ok()
+                            && same_fluid_characteristics(details, allowed)
+                    })
             })
         {
-            return false;
+            return CoolantEligibility::IncompatibleAddition;
         }
     }
-    true
+    CoolantEligibility::Applicable
 }
 
 pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantProjection> {
@@ -795,20 +838,45 @@ pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantPr
         .projection
         .coolant_history
         .expect("coolant component");
+    let mut eligibility = input
+        .official_rule
+        .as_ref()
+        .map(|rule| coolant_rule_applies(input, &history, rule))
+        .unwrap_or(CoolantEligibility::NoRule);
     let eligible = input
         .official_rule
         .as_ref()
-        .filter(|rule| coolant_rule_applies(input, &history, rule));
-    let official = eligible
-        .map(|rule| {
-            coolant_interval(
-                &history,
-                &factual.as_of_date,
-                rule.rule.interval_km,
-                rule.rule.interval_months,
-            )
+        .filter(|_| eligibility == CoolantEligibility::Applicable);
+    let official = eligible.and_then(|rule| {
+        coolant_interval(
+            &history,
+            &factual.as_of_date,
+            rule.rule.interval_km,
+            rule.rule.interval_months,
+        )
+        .ok()
+    });
+    if eligible.is_some() && official.is_none() {
+        eligibility = CoolantEligibility::Unrepresentable;
+    }
+    let fill = history
+        .full_change
+        .as_ref()
+        .and_then(|base| base.action.clone());
+    let additions = factual
+        .actions
+        .iter()
+        .filter(|item| {
+            item.action.r#type == ActionType::FluidTopUp
+                && history.full_change.as_ref().is_some_and(|base| {
+                    base.date
+                        .as_ref()
+                        .is_none_or(|day| &item.service_date >= day)
+                        && base.km.is_none_or(|km| item.km >= km)
+                })
         })
-        .transpose()?;
+        .cloned()
+        .collect();
     let mut comparisons = Vec::new();
     for reference in &input.comparisons {
         required(&reference.name, "name")?;
@@ -824,19 +892,46 @@ pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantPr
                 "Reference requires a distance or calendar interval",
             ));
         }
+        let result = coolant_interval(
+            &history,
+            &factual.as_of_date,
+            reference.interval_km,
+            reference.interval_months,
+        );
+        let unrepresentable = result.is_err();
+        let interval = match result {
+            Ok(interval) => interval,
+            Err(_) => {
+                let km =
+                    coolant_interval(&history, &factual.as_of_date, reference.interval_km, None);
+                let months = coolant_interval(
+                    &history,
+                    &factual.as_of_date,
+                    None,
+                    reference.interval_months,
+                );
+                let mut interval = match (km, months) {
+                    (Ok(value), Err(_)) | (Err(_), Ok(value)) => value,
+                    _ => coolant_interval(&history, &factual.as_of_date, None, None)?,
+                };
+                interval.partial_coverage = true;
+                interval.state =
+                    classify(interval.consumed_percent.map(|p| p / 100.0), true, false);
+                interval
+            }
+        };
         comparisons.push(CoolantComparison {
             reference: reference.clone(),
             evidence_class: EvidenceClass::UserAssumption,
-            interval: coolant_interval(
-                &history,
-                &factual.as_of_date,
-                reference.interval_km,
-                reference.interval_months,
-            )?,
+            interval,
+            unrepresentable,
         });
     }
     Ok(CoolantProjection {
         history,
+        eligibility,
+        fill,
+        additions,
         reading_date: factual
             .latest_reading
             .as_ref()

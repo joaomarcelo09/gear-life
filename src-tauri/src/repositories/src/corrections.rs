@@ -412,6 +412,10 @@ fn read_audits(
     })?;
     rows.map(|row| {
         let (id, kind, entity, old, new, before, after, reason, at) = row?;
+        if kind == "COOLANT_COMPARISON" {
+            decode_json::<Option<gear_life_domain::StoredCoolantComparison>>(&before)?;
+            decode_json::<Option<gear_life_domain::StoredCoolantComparison>>(&after)?;
+        }
         let value = json!({"auditId": id, "entityType": kind, "entityId": entity, "priorRevision": old, "newRevision": new, "priorValues": decode_json::<Value>(&before)?, "newValues": decode_json::<Value>(&after)?, "reason": reason, "correctedAt": at});
         serde_json::from_value(value).map_err(|error| StorageError::Catalog(error.to_string()))
     }).collect()

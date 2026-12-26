@@ -995,9 +995,28 @@ fn coolant_comparisons_are_owned_revised_and_transactional() {
         .coolant_comparisons(&vehicle, &component.0)
         .unwrap()
         .is_empty());
+    repo.declare_baseline(&request(json!({"vehicleComponentId":component,"purpose":"COOLANT_FULL_CHANGE","precision":"EXACT","date":"2024-01-01","km":100}))).unwrap();
+    let mut oversized = reference.clone();
+    oversized.interval_months = Some(gear_life_domain::IntervalMonths::new(100000).unwrap());
+    assert!(repo
+        .create_coolant_comparison(&vehicle, oversized, "invalid")
+        .is_err());
     let created = repo
         .create_coolant_comparison(&vehicle, reference.clone(), "create")
         .unwrap();
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert_eq!(
+        records.audits[0].entity_type,
+        gear_life_domain::EntityType::CoolantComparison
+    );
+    assert!(records.audits[0].prior_values.is_null());
+    assert_eq!(
+        serde_json::from_value::<gear_life_domain::StoredCoolantComparison>(
+            records.audits[0].new_values.clone()
+        )
+        .unwrap(),
+        created
+    );
     assert!(repo.coolant_comparisons("other", &component.0).is_err());
     assert!(repo
         .update_coolant_comparison(
@@ -1013,6 +1032,21 @@ fn coolant_comparisons_are_owned_revised_and_transactional() {
         .update_coolant_comparison(&vehicle, &component.0, &created.id, 0, reference, "edit")
         .unwrap();
     assert_eq!(updated.revision, 1);
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert_eq!(
+        serde_json::from_value::<gear_life_domain::StoredCoolantComparison>(
+            records.audits[0].prior_values.clone()
+        )
+        .unwrap(),
+        created
+    );
+    assert_eq!(
+        serde_json::from_value::<gear_life_domain::StoredCoolantComparison>(
+            records.audits[0].new_values.clone()
+        )
+        .unwrap(),
+        updated
+    );
     assert_eq!(
         repo.coolant_projection(
             &vehicle,
@@ -1029,6 +1063,15 @@ fn coolant_comparisons_are_owned_revised_and_transactional() {
         .is_err());
     repo.remove_coolant_comparison(&vehicle, &component.0, &created.id, 1, "remove")
         .unwrap();
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert_eq!(
+        serde_json::from_value::<gear_life_domain::StoredCoolantComparison>(
+            records.audits[0].prior_values.clone()
+        )
+        .unwrap(),
+        updated
+    );
+    assert!(records.audits[0].new_values.is_null());
     assert!(repo
         .coolant_comparisons(&vehicle, &component.0)
         .unwrap()
@@ -1065,6 +1108,7 @@ fn coolant_comparisons_survive_restart_and_failed_audit_rolls_back() {
         .unwrap();
     drop(repo);
     let mut repo = Repository::open(&path).unwrap();
+    assert_eq!(repo.correction_records(&vehicle).unwrap().audits.len(), 1);
     assert_eq!(
         repo.coolant_comparisons(&vehicle, &component.0).unwrap(),
         vec![saved.clone()]
@@ -1077,6 +1121,36 @@ fn coolant_comparisons_survive_restart_and_failed_audit_rolls_back() {
         .is_err());
     assert_eq!(
         repo.coolant_comparisons(&vehicle, &component.0).unwrap(),
-        vec![saved]
+        vec![saved.clone()]
+    );
+    let updated = repo
+        .update_coolant_comparison(
+            &vehicle,
+            &component.0,
+            &saved.id,
+            0,
+            saved.reference.clone(),
+            "edit",
+        )
+        .unwrap();
+    repo.remove_coolant_comparison(
+        &vehicle,
+        &component.0,
+        &saved.id,
+        updated.revision,
+        "remove",
+    )
+    .unwrap();
+    drop(repo);
+    let repo = Repository::open(&path).unwrap();
+    let audits = repo.correction_records(&vehicle).unwrap().audits;
+    assert_eq!(audits.len(), 3);
+    assert!(audits[0].new_values.is_null());
+    assert_eq!(
+        serde_json::from_value::<gear_life_domain::StoredCoolantComparison>(
+            audits[0].prior_values.clone()
+        )
+        .unwrap(),
+        updated
     );
 }

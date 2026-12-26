@@ -9,7 +9,7 @@ type Audit = Contracts['correction_records'][1]['audits'][number];
 type Field = `measurement_${keyof MeasurementDraft}` | 'readingDate' | 'serviceDate' | 'km' | 'costCents' | 'notes' | 'evidenceReference' | 'vehicleComponentId' | 'type' | 'findings' | 'baselinePrecision' | 'ruleId' | 'ruleVersion';
 export type Editor = { entityType: EntityType; entityId: string; expectedRevision: number; values: Partial<Record<Field, string>>; fluid?: FluidDetails; fluidDraft?: FluidDraft };
 
-export const labels: Record<string, string> = { ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', FLUID_TOP_UP: 'Complemento de líquido', FLUID_EXISTING_FILL: 'Conteúdo existente observado', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
+export const labels: Record<string, string> = { COOLANT_COMPARISON: 'Comparação de líquido', ODOMETER_READING: 'Leitura', MAINTENANCE_EVENT: 'Manutenção', MAINTENANCE_ACTION: 'Ação', REPLACEMENT: 'Substituição', FLUID_CHANGE: 'Troca de fluido', FLUID_TOP_UP: 'Complemento de líquido', FLUID_EXISTING_FILL: 'Conteúdo existente observado', INSPECTION: 'Inspeção', REPAIR: 'Reparo', LUBRICATION: 'Lubrificação', EXACT: 'Exata', APPROXIMATE: 'Aproximada', UNKNOWN: 'Desconhecida', readingDate: 'Data da leitura', serviceDate: 'Data do serviço', km: 'Quilometragem', costCents: 'Custo em centavos', notes: 'Observações', evidenceReference: 'Comprovante', vehicleComponentId: 'Componente', type: 'Tipo', findings: 'Constatações', baselinePrecision: 'Precisão', ruleId: 'Regra', ruleVersion: 'Versão da regra' };
 
 const positionLabels: Record<string, string> = { FL: 'Dianteira esquerda', FR: 'Dianteira direita', RL: 'Traseira esquerda', RR: 'Traseira direita' };
 
@@ -35,7 +35,12 @@ function auditValue(value: unknown): string {
   return String(value);
 }
 
-function AuditValues({ values, components }: { values: unknown; components: Components }) {
+function AuditValues({ values, components, coolant = false }: { values: unknown; components: Components; coolant?: boolean }) {
+  if (coolant) {
+    if (!values || typeof values !== 'object' || !('reference' in values)) return <p>Não registrado</p>;
+    const record = values as { reference: { name: string; vehicleComponentId: string; intervalKm: number | null; intervalMonths: number | null }; revision: number };
+    return <ul><li>Nome: {record.reference.name}</li><li>Componente: {componentLabel(components.find(item => item.component.vehicleComponentId === record.reference.vehicleComponentId)?.definition)}</li><li>Intervalo em km: {record.reference.intervalKm ?? 'Não informado'}</li><li>Intervalo em meses: {record.reference.intervalMonths ?? 'Não informado'}</li><li>Revisão: {record.revision}</li></ul>;
+  }
   if (!values || typeof values !== 'object') return null;
   return <ul>{Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
     if (key === 'fluidDetails' && value && typeof value === 'object') return <li key={key}>Detalhes do líquido: <FluidDisplay details={value as FluidDetails} /></li>;
@@ -62,8 +67,8 @@ export function CorrectionHistory({ audits, components, baselines = [], userRefe
   return <><h3>Histórico de correções</h3>{audits.length === 0 ? <p>Nenhuma correção registrada.</p> : <ul>{audits.map(audit => <li key={audit.auditId}>
     <p>{audit.correctedAt} · {label(audit.entityType)} · revisão {audit.priorRevision} → {audit.newRevision}</p>
     {(audit.entityType === 'BASELINE_DECLARATION' || audit.entityType === 'USER_REFERENCE') && <p>Componente: {auditComponent(audit)}</p>}
-    <p>Motivo: {audit.reason}</p><p>Antes:</p><AuditValues values={audit.priorValues} components={components} />
-    <p>Depois:</p><AuditValues values={audit.newValues} components={components} />
+    <p>Motivo: {audit.reason}</p><p>Antes:</p><AuditValues values={audit.priorValues} components={components} coolant={audit.entityType === 'COOLANT_COMPARISON'} />
+    <p>Depois:</p><AuditValues values={audit.newValues} components={components} coolant={audit.entityType === 'COOLANT_COMPARISON'} />
   </li>)}</ul>}</>;
 }
 

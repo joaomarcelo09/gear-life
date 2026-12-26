@@ -614,3 +614,71 @@ fn coolant_history_rejects_conflicts_and_does_not_use_earlier_readings() {
     i.history.baselines.push(conflicting);
     assert!(project_coolant(&i).is_err());
 }
+
+#[test]
+fn coolant_eligibility_ignores_record_metadata_and_reports_additions() {
+    let mut input = eligible_coolant_input();
+    let fill = input.history.actions[0]
+        .action
+        .fluid_details
+        .as_mut()
+        .unwrap();
+    fill.observations = Some("observed".into());
+    fill.evidence_reference = Some("document".into());
+    let mut addition = action("FLUID_TOP_UP", "2024-02-01", 10500);
+    let mut details = fluid("TOP_UP");
+    details.source = Some("receipt".into());
+    details.confidence = Some("high".into());
+    addition.action.fluid_details = Some(details);
+    input.history.actions.push(addition);
+    let result = project_coolant(&input).unwrap();
+    assert_eq!(result.eligibility, CoolantEligibility::Applicable);
+    assert!(result.fill.is_some());
+    assert_eq!(result.additions.len(), 1);
+    input.history.actions[1]
+        .action
+        .fluid_details
+        .as_mut()
+        .unwrap()
+        .product = Some("other".into());
+    let result = project_coolant(&input).unwrap();
+    assert_eq!(result.eligibility, CoolantEligibility::IncompatibleAddition);
+    assert!(result.official.is_none());
+    assert_eq!(result.history.elapsed_km, Some(2000));
+}
+
+#[test]
+fn coolant_unrepresentable_target_does_not_hide_other_comparisons() {
+    let mut input = coolant_input();
+    let mut invalid = input.comparisons[0].clone();
+    invalid.interval_months = Some(IntervalMonths::new(100000).unwrap());
+    input.comparisons.push(invalid);
+    let result = project_coolant(&input).unwrap();
+    assert!(!result.comparisons[0].unrepresentable);
+    assert!(result.comparisons[1].unrepresentable);
+    assert_eq!(
+        result.comparisons[1].interval.remaining_km.unwrap().get(),
+        8000
+    );
+    assert!(result.comparisons[1].interval.target_date.is_none());
+}
+
+#[test]
+fn coolant_comparison_audit_values_round_trip() {
+    let value = StoredCoolantComparison {
+        id: "comparison".into(),
+        reference: coolant_input().comparisons[0].clone(),
+        revision: 2,
+    };
+    let encoded = serde_json::to_value(&value).unwrap();
+    assert_eq!(
+        serde_json::from_value::<StoredCoolantComparison>(encoded).unwrap(),
+        value
+    );
+    let kind = serde_json::to_string(&EntityType::CoolantComparison).unwrap();
+    assert_eq!(kind, "\"COOLANT_COMPARISON\"");
+    assert_eq!(
+        serde_json::from_str::<EntityType>(&kind).unwrap(),
+        EntityType::CoolantComparison
+    );
+}

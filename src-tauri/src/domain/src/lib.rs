@@ -285,6 +285,7 @@ enumeration!(EntityType {
     MaintenanceAction,
     BaselineDeclaration,
     UserReference,
+    CoolantComparison,
     TireRotation
 });
 

@@ -2,6 +2,7 @@ use super::{
     garage::{id, parse, timestamp},
     Repository, StorageError,
 };
+pub use gear_life_domain::StoredCoolantComparison;
 use gear_life_domain::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -378,14 +379,6 @@ impl Repository {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoredCoolantComparison {
-    pub id: String,
-    pub reference: CoolantReference,
-    pub revision: u64,
-}
-
 fn coolant_owner(
     connection: &Connection,
     vehicle: &str,
@@ -402,6 +395,34 @@ fn validate_coolant_reference(reference: &CoolantReference) -> Result<(), Storag
     if reference.name.trim().is_empty()
         || (reference.interval_km.is_none() && reference.interval_months.is_none())
     {
+        return Err(StorageError::InvalidAction);
+    }
+    Ok(())
+}
+
+fn validate_coolant_target(
+    connection: &Connection,
+    reference: &CoolantReference,
+) -> Result<(), StorageError> {
+    if reference
+        .interval_months
+        .is_some_and(|months| months.get() > 119_987)
+    {
+        return Err(StorageError::InvalidAction);
+    }
+    let date = CivilDate::parse("9999-12-31").map_err(|_| StorageError::InvalidAction)?;
+    let history = input(connection, &reference.vehicle_component_id.0, &date)?;
+    let projection = project_coolant(&CoolantProjectionInput {
+        template_id: history.definition.template_id.clone(),
+        template_version: history.definition.template_version,
+        variant: "validation".into(),
+        conditions: None,
+        official_rule: None,
+        comparisons: vec![reference.clone()],
+        history,
+    })
+    .map_err(|_| StorageError::InvalidAction)?;
+    if projection.comparisons[0].unrepresentable {
         return Err(StorageError::InvalidAction);
     }
     Ok(())
@@ -460,6 +481,7 @@ impl Repository {
         validate_coolant_reference(&reference)?;
         let tx = self.connection.transaction()?;
         coolant_owner(&tx, vehicle, &reference.vehicle_component_id.0)?;
+        validate_coolant_target(&tx, &reference)?;
         let value = StoredCoolantComparison {
             id: id(&tx)?,
             reference,
@@ -493,6 +515,7 @@ impl Repository {
         }
         let tx = self.connection.transaction()?;
         coolant_owner(&tx, vehicle, component)?;
+        validate_coolant_target(&tx, &reference)?;
         let data: String = tx
             .query_row(
                 "SELECT data FROM coolant_comparisons WHERE id=?1 AND component_id=?2",
