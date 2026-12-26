@@ -51,6 +51,26 @@ test('identifies wheel positions in references', async () => {
   for (const position of positions) expect(await screen.findByRole('heading', { name: `Roda · ${position}` })).toBeTruthy();
 });
 
+test('references use current tire assignments and hide positions after a failed refresh', async () => {
+  const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL', templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 } } as VehicleSummary;
+  const tires = ['a', 'b'].map((name, index) => ({ component: { vehicleComponentId: `tire-${name}` }, definition: { componentDefinitionId: `synthetic-uno-tire-${name}`, displayName: `Pneu ${name.toUpperCase()}`, position: ['FL', 'FR'][index] } }));
+  let fail = false;
+  invoke.mockImplementation((name: string) => {
+    if (name === 'tire_assignments') return fail ? Promise.reject(new Error('offline')) : Promise.resolve({ vehicleId: 'v', revision: 1, assignments: [{ position: 'FR', vehicleComponentId: 'tire-a' }, { position: 'FL', vehicleComponentId: 'tire-b' }] });
+    if (name === 'list_components') return Promise.resolve({ components: tires });
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: tires.map(item => ({ vehicleComponentId: item.component.vehicleComponentId, trackingState: 'UNKNOWN', scheduleState: 'UNKNOWN', strategy: 'UNKNOWN', evidenceClass: 'UNKNOWN', progress: null })) });
+    return Promise.resolve({ baselines: [] });
+  });
+  const view = render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} />);
+  expect(await screen.findByRole('heading', { name: 'Pneu A · Dianteira direita' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Pneu B · Dianteira esquerda' })).toBeTruthy();
+  fail = true;
+  view.rerender(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={1} />);
+  expect((await screen.findByRole('alert')).textContent).toContain('Posições dos pneus indisponíveis');
+  expect(screen.getByRole('heading', { name: 'Pneu A' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: /Pneu A ·/ })).toBeNull();
+});
+
 test.each(['BASELINE_DECLARATION', 'USER_REFERENCE'] as const)('resolves %s audit entities to wheel positions and handles missing records', entityType => {
   const audits = [...positions.map((_, index) => ({ auditId: `audit-${index}`, entityType, entityId: `entity-${index}`, priorRevision: 0, newRevision: 1, priorValues: { km: 100 }, newValues: { km: 200 }, reason: 'ajuste', correctedAt: '2024-01-01' })), { auditId: 'missing', entityType, entityId: 'missing', priorRevision: 0, newRevision: 1, priorValues: {}, newValues: {}, reason: 'ajuste', correctedAt: '2024-01-01' }];
   const baselines = positions.map((_, index) => ({ baselineId: `entity-${index}`, vehicleComponentId: `wheel-${index}` })) as Contracts['correction_records'][1]['baselines'];

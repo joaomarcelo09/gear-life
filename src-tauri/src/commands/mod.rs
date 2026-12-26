@@ -285,6 +285,60 @@ pub fn record_odometer(
     })
 }
 #[tauri::command]
+pub fn tire_assignments(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<TireAssignmentState, IpcError> {
+    let request: GetVehicleRequest = decode(request)?;
+    required(&request.vehicle_id.0, "vehicleId")?;
+    database.with_repository(|r| {
+        r.tire_assignments(&request.vehicle_id.0)
+            .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn tire_rotations(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<Vec<TireRotation>, IpcError> {
+    let request: GetVehicleRequest = decode(request)?;
+    required(&request.vehicle_id.0, "vehicleId")?;
+    database.with_repository(|r| {
+        r.tire_rotations(&request.vehicle_id.0)
+            .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn record_tire_rotation(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<TireRotation, IpcError> {
+    let request: RecordTireRotationRequest = decode(request)?;
+    request.validate(&today())?;
+    database.with_repository(|r| r.record_tire_rotation(&request).map_err(garage_error))
+}
+
+#[tauri::command]
+pub fn correct_tire_rotation(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<TireRotation, IpcError> {
+    let request: CorrectTireRotationRequest = decode(request)?;
+    request.validate(&today())?;
+    database.with_repository(|r| {
+        r.correct_tire_rotation(
+            &request.rotation_id.0,
+            request.expected_rotation_revision,
+            &request.replacement,
+            &request.reason,
+        )
+        .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
 pub fn record_maintenance(
     request: Option<Value>,
     database: tauri::State<'_, Database>,
@@ -671,6 +725,10 @@ mod tests {
                 set_user_reference,
                 clear_user_reference,
                 record_odometer,
+                tire_assignments,
+                tire_rotations,
+                record_tire_rotation,
+                correct_tire_rotation,
                 record_maintenance,
                 list_maintenance_history,
                 correct_record,
@@ -695,6 +753,10 @@ mod tests {
             "set_user_reference",
             "clear_user_reference",
             "record_odometer",
+            "tire_assignments",
+            "tire_rotations",
+            "record_tire_rotation",
+            "correct_tire_rotation",
             "record_maintenance",
             "list_maintenance_history",
             "correct_record",
@@ -726,6 +788,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rotation_command_contract_validates_and_preserves_errors() {
+        let value = json!({"rotationId":"rotation", "expectedRotationRevision":0, "reason":"correct", "replacement":{
+            "vehicleId":"vehicle", "expectedRevision":1, "rotationDate":"2024-01-01", "km":42,
+            "before":[{"position":"FL","vehicleComponentId":"a"},{"position":"FR","vehicleComponentId":"b"},{"position":"RL","vehicleComponentId":"c"},{"position":"RR","vehicleComponentId":"d"}],
+            "after":[{"position":"FL","vehicleComponentId":"b"},{"position":"FR","vehicleComponentId":"a"},{"position":"RL","vehicleComponentId":"c"},{"position":"RR","vehicleComponentId":"d"}]
+        }});
+        let parsed: CorrectTireRotationRequest = decode(Some(value.clone())).unwrap();
+        assert!(parsed
+            .validate(&CivilDate::parse("2024-02-01").unwrap())
+            .is_ok());
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap()["replacement"]["after"],
+            value["replacement"]["after"]
+        );
+        let mut invalid = value;
+        invalid["reason"] = json!(" ");
+        let parsed: CorrectTireRotationRequest = decode(Some(invalid)).unwrap();
+        assert!(parsed
+            .validate(&CivilDate::parse("2024-02-01").unwrap())
+            .is_err());
+        assert_eq!(
+            garage_error(StorageError::RevisionConflict).code,
+            "REVISION_CONFLICT"
+        );
+        assert_eq!(garage_error(StorageError::NotFound).code, "NOT_FOUND");
+        assert_eq!(
+            garage_error(StorageError::ChronologyConflict).code,
+            "CHRONOLOGY_CONFLICT"
+        );
     }
 
     #[test]

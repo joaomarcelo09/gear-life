@@ -26,7 +26,7 @@ pub(super) fn timestamp(connection: &Connection) -> Result<String, StorageError>
 
 fn summary(connection: &Connection, vehicle_id: &str) -> Result<VehicleSummary, StorageError> {
     let (vehicle, template_data, latest_km, reading_date, _component_total) = connection.query_row(
-        "SELECT v.id, v.nickname, v.template_id, v.template_version, v.usage_profile, v.created_at, v.revision, t.data, r.km, r.reading_date, (SELECT count(*) FROM vehicle_components c WHERE c.vehicle_id=v.id) FROM vehicles v JOIN catalog_templates t ON t.snapshot_id=v.snapshot_id AND t.external_id=v.template_id JOIN (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events) r ON r.id=(SELECT id FROM (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events) WHERE vehicle_id=v.id ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1) WHERE v.id=?1",
+        "SELECT v.id, v.nickname, v.template_id, v.template_version, v.usage_profile, v.created_at, v.revision, t.data, r.km, r.reading_date, (SELECT count(*) FROM vehicle_components c WHERE c.vehicle_id=v.id) FROM vehicles v JOIN catalog_templates t ON t.snapshot_id=v.snapshot_id AND t.external_id=v.template_id JOIN (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events UNION ALL SELECT id, vehicle_id, rotation_date, km, rotation_date || 'T00:00:00Z' FROM tire_rotations) r ON r.id=(SELECT id FROM (SELECT id, vehicle_id, reading_date, km, created_at FROM odometer_readings UNION ALL SELECT id, vehicle_id, service_date, km, json_extract(data, '$.createdAt') FROM maintenance_events UNION ALL SELECT id, vehicle_id, rotation_date, km, rotation_date || 'T00:00:00Z' FROM tire_rotations) WHERE vehicle_id=v.id ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1) WHERE v.id=?1",
         [vehicle_id], |row| {
             let vehicle = json!({
                 "vehicleId": row.get::<_, String>(0)?,
@@ -145,6 +145,7 @@ impl Repository {
                 ],
             )?;
         }
+        super::tire::initialize(&transaction, &vehicle_id)?;
         transaction.execute(
             "INSERT INTO odometer_readings VALUES (?1,?2,?3,?4,?5,0)",
             params![

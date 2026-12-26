@@ -645,7 +645,7 @@ fn populated_schema_four_upgrades_and_reopens() {
     repository
         .connection()
         .execute_batch(
-            "DROP TABLE user_references; DROP TABLE baseline_declarations; DROP TABLE correction_audits; DROP TABLE maintenance_actions; DROP TABLE maintenance_events; PRAGMA user_version=4;",
+            "DROP TABLE tire_rotation_positions; DROP TABLE tire_rotations; DROP TABLE tire_current_assignments; DROP TABLE tire_initial_assignments; DROP TABLE tire_assignment_revisions; DROP INDEX vehicle_components_vehicle_id; DROP TABLE user_references; DROP TABLE baseline_declarations; DROP TABLE correction_audits; DROP TABLE maintenance_actions; DROP TABLE maintenance_events; PRAGMA user_version=4;",
         )
         .unwrap();
     drop(repository);
@@ -777,7 +777,7 @@ fn populated_schema_five_upgrades_and_reopens() {
         .0
         .clone();
     repo.record_maintenance(&request(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":component,"type":"INSPECTION"}]}))).unwrap();
-    repo.connection().execute_batch("DROP TABLE user_references; DROP TABLE baseline_declarations; DROP TABLE correction_audits; ALTER TABLE maintenance_actions DROP COLUMN revision; PRAGMA user_version=5;").unwrap();
+    repo.connection().execute_batch("DROP TABLE tire_rotation_positions; DROP TABLE tire_rotations; DROP TABLE tire_current_assignments; DROP TABLE tire_initial_assignments; DROP TABLE tire_assignment_revisions; DROP INDEX vehicle_components_vehicle_id; DROP TABLE user_references; DROP TABLE baseline_declarations; DROP TABLE correction_audits; ALTER TABLE maintenance_actions DROP COLUMN revision; PRAGMA user_version=5;").unwrap();
     drop(repo);
     let repo = Repository::open(&path).unwrap();
     assert_eq!(

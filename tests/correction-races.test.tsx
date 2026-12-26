@@ -65,6 +65,36 @@ test.each(['reading first', 'refresh first', 'new vehicle'])('workspace garage r
 });
 function records(id:string){return {readings:[{readingId:id+"-read",vehicleId:id,readingDate:"2024-02-11",km:id==="v1"?54321:98765,createdAt:"2024-02-11T00:00:00Z",revision:0}],audits:[],actions:[]}}
 
+test('history and maintenance refresh survive unavailable tire assignments', async () => {
+  const uno = { ...makeVehicle('v1', 'Uno'), vehicle: { ...makeVehicle('v1', 'Uno').vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 } };
+  const parts = [{ component: { vehicleComponentId: 'tire' }, definition: { componentDefinitionId: 'synthetic-uno-tire-a', displayName: 'Pneu A', position: 'FL', system: 'Pneus' } }, { component: { vehicleComponentId: 'steering' }, definition: { componentDefinitionId: 'steering', displayName: 'Direção', position: null, system: 'Direção' } }];
+  const action = { actionId: 'a', eventId: 'e', vehicleComponentId: 'steering', type: 'INSPECTION', findings: 'Verificada', baselinePrecision: 'EXACT', ruleId: null, ruleVersion: null };
+  invoke.mockImplementation((name: string) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: [uno] });
+    if (name === 'tire_assignments') return Promise.reject(new Error('offline'));
+    if (name === 'tire_rotations') return Promise.resolve([]);
+    if (name === 'list_components') return Promise.resolve({ components: parts });
+    if (name === 'correction_records') return Promise.resolve({ ...records('v1'), actions: [{ action, revision: 0 }] });
+    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: null, revision: 0 }, actions: [action] }] });
+    return Promise.resolve({});
+  });
+  render(<App />);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registros e correções' }))[0]);
+  expect((await screen.findByRole('alert')).textContent).toContain('Posições dos pneus indisponíveis');
+  expect(screen.getByText(/Constatações: Verificada/)).toBeTruthy();
+  expect(within(screen.getByLabelText('Componente da ação')).getByRole('option', { name: 'Pneu A · Pneus' }).getAttribute('value')).toBe('tire');
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'steering' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect(await screen.findByText('Manutenção salva.')).toBeTruthy();
+  expect(screen.getByText(/Constatações: Verificada/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Corrigir ação' })).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Posições dos pneus indisponíveis');
+});
+
 test.each(['success', 'rejection'])('pending registration fields stay protected on %s', async outcome => {
   let resolve!: (value: unknown) => void;
   let reject!: (error: Error) => void;
@@ -657,4 +687,46 @@ test('same vehicle reading refresh preserves a reference draft', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Referências' }));
   fireEvent.click(await screen.findByText('Declarar premissas do usuário'));
   expect((screen.getByLabelText('Quilometragem aproximada') as HTMLInputElement).value).toBe('200');
+});
+
+test.each(['rotation', 'correction'])('refreshes only the affected garage vehicle after a tire %s', async kind => {
+  const uno = { ...makeVehicle('v1', 'Uno'), vehicle: { ...makeVehicle('v1', 'Uno').vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 } };
+  const other = makeVehicle('v2', 'Segundo');
+  const positions = ['FL', 'FR', 'RL', 'RR'];
+  const before = positions.map((position, index) => ({ position, vehicleComponentId: `t${index}` }));
+  const after = before.map((item, index) => ({ ...item, vehicleComponentId: before[[1, 0, 2, 3][index]].vehicleComponentId }));
+  const rotation = { rotationId: 'r', vehicleId: 'v1', rotationDate: '2024-02-01', km: 120, notes: null, revision: 0, assignmentRevision: 1, before, after };
+  let saved = false;
+  invoke.mockImplementation((name: string) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: saved ? [{ ...uno, latestKm: 120 }, { ...other, latestKm: 999 }] : [uno, other] });
+    if (name === 'tire_assignments') return Promise.resolve({ vehicleId: 'v1', revision: 1, assignments: before });
+    if (name === 'tire_rotations') return Promise.resolve([rotation]);
+    if (name === 'list_components') return Promise.resolve({ components: before.map((item, index) => ({ component: { vehicleComponentId: item.vehicleComponentId }, definition: { displayName: `Pneu ${index}` } })) });
+    if (name === 'correction_records') return Promise.resolve({ audits: [] });
+    if (name === 'record_tire_rotation' || name === 'correct_tire_rotation') { saved = true; return Promise.resolve({}); }
+    return Promise.resolve({});
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Rodízio de pneus' }));
+  if (kind === 'rotation') {
+    fireEvent.click(await screen.findByRole('button', { name: 'Novo rodízio' }));
+    fireEvent.change(screen.getByLabelText('Dianteira esquerda'), { target: { value: 't1' } });
+    fireEvent.change(screen.getByLabelText('Dianteira direita'), { target: { value: 't0' } });
+    fireEvent.change(screen.getByLabelText('Data do rodízio'), { target: { value: '2024-02-01' } });
+    fireEvent.change(screen.getByLabelText('Quilometragem do rodízio'), { target: { value: '120' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rodízio' }));
+  } else {
+    fireEvent.click(await screen.findByRole('button', { name: 'Corrigir rodízio de 2024-02-01' }));
+    fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'Ajuste' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  }
+  await waitFor(() => expect(saved).toBe(true));
+  const back = await screen.findByRole('button', { name: 'Voltar à garagem' });
+  await waitFor(() => expect((back as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(back);
+  expect(await screen.findByText(/120 km/)).toBeTruthy();
+  expect(screen.getByText(/100 km/)).toBeTruthy();
+  expect(screen.queryByText(/999 km/)).toBeNull();
 });

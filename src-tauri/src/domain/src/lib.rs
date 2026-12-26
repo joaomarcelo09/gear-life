@@ -2,6 +2,8 @@ pub mod catalog;
 pub mod fluid;
 pub use fluid::*;
 pub mod model;
+pub mod tire;
+pub use tire::*;
 
 use chrono::{DateTime, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -66,7 +68,8 @@ identifier!(
     ReferenceId,
     AuditId,
     AssetId,
-    MeshId
+    MeshId,
+    RotationId
 );
 
 macro_rules! integer {
@@ -281,7 +284,8 @@ enumeration!(EntityType {
     MaintenanceEvent,
     MaintenanceAction,
     BaselineDeclaration,
-    UserReference
+    UserReference,
+    TireRotation
 });
 
 macro_rules! model {

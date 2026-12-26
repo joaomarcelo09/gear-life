@@ -48,7 +48,7 @@ fn input(
             parse(v["source"].clone())
         })
         .transpose()?;
-    let reading: Option<Value> = connection.query_row("SELECT id, reading_date, km, created_at, revision FROM (SELECT id, reading_date, km, created_at, revision FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT id, service_date, km, json_extract(data,'$.createdAt'), json_extract(data,'$.revision') FROM maintenance_events WHERE vehicle_id=?1) WHERE reading_date<=?2 ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1", params![vehicle,date.as_str()], |r| Ok(json!({"readingId":r.get::<_,String>(0)?,"vehicleId":vehicle,"readingDate":r.get::<_,String>(1)?,"km":r.get::<_,u64>(2)?,"createdAt":r.get::<_,String>(3)?,"revision":r.get::<_,u64>(4)?}))).optional()?;
+    let reading: Option<Value> = connection.query_row("SELECT id, reading_date, km, created_at, revision FROM (SELECT id, reading_date, km, created_at, revision FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT id, service_date, km, json_extract(data,'$.createdAt'), json_extract(data,'$.revision') FROM maintenance_events WHERE vehicle_id=?1 UNION ALL SELECT id, rotation_date, km, rotation_date || 'T00:00:00Z', revision FROM tire_rotations WHERE vehicle_id=?1) WHERE reading_date<=?2 ORDER BY reading_date DESC, km DESC, created_at DESC, id DESC LIMIT 1", params![vehicle,date.as_str()], |r| Ok(json!({"readingId":r.get::<_,String>(0)?,"vehicleId":vehicle,"readingDate":r.get::<_,String>(1)?,"km":r.get::<_,u64>(2)?,"createdAt":r.get::<_,String>(3)?,"revision":r.get::<_,u64>(4)?}))).optional()?;
     let mut statement = connection.prepare("SELECT a.data, e.service_date, e.km FROM maintenance_actions a JOIN maintenance_events e ON e.id=a.event_id WHERE a.component_id=?1 AND e.service_date<=?2 ORDER BY e.service_date, e.km, e.id, a.id")?;
     let rows = statement.query_map(params![component_id, date.as_str()], |r| {
         Ok((
@@ -209,7 +209,7 @@ pub(super) fn validate_vehicle(
             }
             if let (Some(day), Some(km)) = (&baseline.date, baseline.km) {
                 let conflict: bool = connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1) WHERE (date < ?2 AND km > ?3) OR (date >= ?2 AND km < ?3))",
+                    "SELECT EXISTS(SELECT 1 FROM (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1 UNION ALL SELECT rotation_date, km FROM tire_rotations WHERE vehicle_id=?1) WHERE (date < ?2 AND km > ?3) OR (date >= ?2 AND km < ?3))",
                     params![vehicle, day.as_str(), km.get()], |r| r.get(0),
                 )?;
                 if conflict {

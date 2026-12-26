@@ -2,6 +2,7 @@ mod corrections;
 mod garage;
 mod maintenance;
 mod projection;
+mod tire;
 pub use corrections::CorrectionRecords;
 
 use std::fmt;
@@ -26,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/005_maintenance.sql"),
     include_str!("../../../migrations/006_corrections.sql"),
     include_str!("../../../migrations/007_projection_declarations.sql"),
+    include_str!("../../../migrations/008_tire_rotations.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -351,6 +353,9 @@ fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), Stora
         transaction.execute_batch(migration)?;
         transaction.pragma_update(None, "user_version", (index + 1) as u32)?;
     }
+    if supported >= 8 {
+        tire::repair(&transaction)?;
+    }
     transaction.commit()?;
     Ok(())
 }
@@ -358,6 +363,38 @@ fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), Stora
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tire_migration_failure_rolls_back_version_and_tables() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, &MIGRATIONS[..7]).unwrap();
+        connection
+            .execute(
+                "INSERT INTO catalog_versions VALUES (1, 'v1', '2026-01-01')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute("CREATE TABLE tire_rotations (id TEXT)", [])
+            .unwrap();
+        assert!(migrate(&mut connection, MIGRATIONS).is_err());
+        let version: u32 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let count: u32 = connection
+            .query_row("SELECT count(*) FROM catalog_versions", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let partial: u32 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'tire_assignment_revisions'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!((version, count, partial), (7, 1, 0));
+    }
 
     #[test]
     fn failed_migration_rolls_back_schema_version_and_data() {

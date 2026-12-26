@@ -313,7 +313,18 @@ impl Repository {
             }
             _ => return Err(StorageError::InvalidAction),
         }
-        let conflict: bool = tx.query_row("WITH observations AS (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1) SELECT EXISTS(SELECT 1 FROM observations a JOIN observations b ON a.date < b.date WHERE a.km > b.km)", [&vehicle], |r| r.get(0))?;
+        if matches!(
+            request.replacement_values,
+            ReplacementValues::MaintenanceEvent(_) | ReplacementValues::MaintenanceAction(_)
+        ) {
+            let sql = "SELECT EXISTS(SELECT 1 FROM maintenance_events e JOIN maintenance_actions a ON a.event_id=e.id JOIN tire_rotations t ON t.vehicle_id=e.vehicle_id AND t.rotation_date=e.service_date AND t.km=e.km JOIN tire_rotation_positions p ON p.rotation_id=t.id AND p.before_component_id=a.component_id AND p.before_component_id<>p.after_component_id WHERE e.vehicle_id=?1 AND (e.id=?2 OR a.id=?2))";
+            let conflict: bool =
+                tx.query_row(sql, params![vehicle, request.entity_id], |row| row.get(0))?;
+            if conflict {
+                return Err(StorageError::ChronologyConflict);
+            }
+        }
+        let conflict: bool = tx.query_row("WITH observations AS (SELECT reading_date AS date, km FROM odometer_readings WHERE vehicle_id=?1 UNION ALL SELECT service_date, km FROM maintenance_events WHERE vehicle_id=?1 UNION ALL SELECT rotation_date, km FROM tire_rotations WHERE vehicle_id=?1) SELECT EXISTS(SELECT 1 FROM observations a JOIN observations b ON a.date < b.date WHERE a.km > b.km)", [&vehicle], |r| r.get(0))?;
         if conflict {
             return Err(StorageError::ChronologyConflict);
         }

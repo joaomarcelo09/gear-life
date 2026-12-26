@@ -11,7 +11,7 @@ import type { Contracts, VehicleSummary } from './commands';
 import { assemblyVisible, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
 
 type Components = Contracts['list_components'][1]['components'];
-type Props = { vehicle: VehicleSummary; components: Components; selected: string; selectionVersion?: number; onSelect: (id: string) => void; reduced?: boolean; tireAssignments?: TireAssignments };
+type Props = { vehicle: VehicleSummary; components: Components; selected: string; selectionVersion?: number; onSelect: (id: string) => void; reduced?: boolean; tireAssignments?: TireAssignments | null };
 
 class ViewportBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -61,7 +61,7 @@ function Body({ visible, reduced }: { visible: boolean; reduced: boolean }) {
   </group>;
 }
 
-function Scene({ vehicleId, components, selected, mode, reduced, onSelect, resetKey, keyboard, model, descriptor, tireAssignments }: { tireAssignments?: TireAssignments; vehicleId: string; descriptor: ModelDescriptor; components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number }; model: Object3D | null }) {
+function Scene({ vehicleId, components, selected, mode, reduced, onSelect, resetKey, keyboard, model, descriptor, tireAssignments }: { tireAssignments?: TireAssignments | null; vehicleId: string; descriptor: ModelDescriptor; components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number }; model: Object3D | null }) {
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
   const activeMode = mode;
   const mappings = useMemo(() => descriptor.model ? mappingsForVehicle(descriptor.model.manifest.mappings, tireAssignments) : [], [descriptor, tireAssignments]);

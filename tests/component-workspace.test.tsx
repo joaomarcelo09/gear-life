@@ -182,6 +182,8 @@ test('shows Uno tire positions and records a steering inspection without a model
     { component: { ...components[0].component, vehicleComponentId: 'steering', componentDefinitionId: 'steering' }, definition: { ...components[0].definition, displayName: 'Caixa de direção', system: 'Direção', position: '' } },
   ];
   vi.spyOn(commands, 'listComponents').mockResolvedValue({ components: entries });
+  vi.spyOn(commands, 'tireAssignments').mockResolvedValue({ vehicleId: 'v1', revision: 0, assignments: ['FL', 'FR', 'RL', 'RR'].map((position, index) => ({ position: position as 'FL' | 'FR' | 'RL' | 'RR', vehicleComponentId: `tire-${index}` })) });
+  vi.spyOn(commands, 'tireRotations').mockResolvedValue([]);
   vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue({ projections: [], counts: vehicle.componentCounts });
   vi.spyOn(commands, 'listMaintenanceHistory').mockResolvedValue({ entries: [], totals: { eventCount: 0, costCents: 0, eventsWithCost: 0 } });
   const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Awaited<ReturnType<typeof commands.recordMaintenance>>);
@@ -205,4 +207,41 @@ test('shows Uno tire positions and records a steering inspection without a model
   fireEvent.change(screen.getByLabelText('Constatações da ação'), { target: { value: 'Folga observada' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ actions: [expect.objectContaining({ vehicleComponentId: 'steering', type: 'INSPECTION', findings: 'Folga observada' })] })));
+});
+
+test('shows the current tire position after refresh and keeps the selected tire', async () => {
+  const uno = { ...vehicle, vehicle: { ...vehicle.vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 }, template: { ...vehicle.template, templateId: 'synthetic-uno-mille-fire-2003', version: 2 } };
+  const tires = ['a', 'b', 'c', 'd'].map((name, index) => ({ component: { vehicleComponentId: `t${index}`, vehicleId: 'v1', componentDefinitionId: `synthetic-uno-tire-${name}`, templateVersion: 2 }, definition: { componentDefinitionId: `synthetic-uno-tire-${name}`, templateId: uno.vehicle.templateId, templateVersion: 2, parentId: null, system: 'Pneus', displayName: `Pneu ${name.toUpperCase()}`, position: ['FL', 'FR', 'RL', 'RR'][index], meshIds: [], applicability: '' } }));
+  const assignments = ['FL', 'FR', 'RL', 'RR'].map((position, index) => ({ position: position as 'FL' | 'FR' | 'RL' | 'RR', vehicleComponentId: `t${index}` }));
+  const load = vi.spyOn(commands, 'tireAssignments').mockResolvedValue({ vehicleId: 'v1', revision: 0, assignments });
+  vi.spyOn(commands, 'tireRotations').mockResolvedValue([]);
+  vi.spyOn(commands, 'listComponents').mockResolvedValue({ components: tires });
+  vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue({ projections: [], counts: vehicle.componentCounts });
+  vi.spyOn(commands, 'listMaintenanceHistory').mockResolvedValue({ entries: [], totals: { eventCount: 0, costCents: 0, eventsWithCost: 0 } });
+  render(<ComponentWorkspace vehicle={uno} onClose={() => {}} onSaved={async () => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Pneu A · Dianteira esquerda' }));
+  load.mockResolvedValue({ vehicleId: 'v1', revision: 1, assignments: assignments.map((item, index) => ({ ...item, vehicleComponentId: `t${[1, 0, 2, 3][index]}` })) });
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar componentes' }));
+  expect((await screen.findByRole('button', { name: 'Pneu A · Dianteira direita' })).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Pneu B · Dianteira esquerda' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  expect((screen.getByLabelText('Componente da ação') as HTMLSelectElement).value).toBe('t0');
+});
+
+test('keeps unrelated components and history usable when tire assignments fail', async () => {
+  const uno = { ...vehicle, vehicle: { ...vehicle.vehicle, templateId: 'synthetic-uno-mille-fire-2003', templateVersion: 2 } };
+  const entries = [{ ...components[0], definition: { ...components[0].definition, displayName: 'Caixa de direção', system: 'Direção', position: '' } }, { ...components[1], definition: { ...components[1].definition, displayName: 'Fluido', system: 'Fluidos', position: '' } }];
+  vi.spyOn(commands, 'listComponents').mockResolvedValue({ components: entries });
+  vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue({ projections: [], counts: vehicle.componentCounts });
+  vi.spyOn(commands, 'tireAssignments').mockRejectedValue(new Error('offline'));
+  vi.spyOn(commands, 'tireRotations').mockResolvedValue([]);
+  vi.spyOn(commands, 'listMaintenanceHistory').mockResolvedValue({ entries: [{ event: { eventId: 'e', vehicleId: 'v1', serviceDate: '2024-01-01', km: 1, costCents: null, notes: null, evidenceReference: null, createdAt: '', revision: 0 }, actions: [{ actionId: 'a', eventId: 'e', vehicleComponentId: 'c0', type: 'INSPECTION', findings: 'Folga observada', baselinePrecision: 'UNKNOWN', ruleId: null, ruleVersion: null }] }], totals: { eventCount: 1, costCents: 0, eventsWithCost: 0 } });
+  render(<ComponentWorkspace vehicle={uno} onClose={() => {}} onSaved={async () => {}} />);
+  expect(await screen.findByText(/Não foi possível carregar as posições/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Caixa de direção · Sem posição' }));
+  expect(screen.getByText(/Folga observada/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar ação' }));
+  expect(screen.getByLabelText('Data do serviço')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Fluido · Sem posição' }));
+  expect(screen.getByRole('button', { name: 'Registrar ação' })).toBeTruthy();
 });
