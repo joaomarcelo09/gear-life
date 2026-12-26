@@ -83,7 +83,16 @@ export function CorrectionEditor({ editing, setEditing, components, reason, setR
     }
     if (key === 'type' || key === 'baselinePrecision') {
       const coolant = components.some(item => item.component.vehicleComponentId === editing.values.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant');
-      const options = key === 'type' ? (editing.fluid ? ['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'] : ['REPLACEMENT', 'FLUID_CHANGE', ...(coolant ? ['FLUID_TOP_UP', 'FLUID_EXISTING_FILL'] : []), 'INSPECTION', 'REPAIR', 'LUBRICATION']) : ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
+      let options = ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
+      if (key === 'type') {
+        if (editing.fluid) {
+          options = ['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'];
+        } else {
+          options = ['REPLACEMENT', 'FLUID_CHANGE'];
+          if (coolant) options.push('FLUID_TOP_UP', 'FLUID_EXISTING_FILL');
+          options.push('INSPECTION', 'REPAIR', 'LUBRICATION');
+        }
+      }
       return <select value={value} onChange={e => update(key, e.target.value)}>{options.map(option => <option key={option} value={option}>{label(option)}</option>)}</select>;
     }
     return <input value={value} type={key.endsWith('Date') ? 'date' : 'text'} required={['readingDate', 'serviceDate', 'km'].includes(key)} onChange={e => update(key, e.target.value)} />;

@@ -390,6 +390,7 @@ fn equal_mileage_with_missing_date_is_rejected_in_both_orders() {
 fn distinct_coolant_full_changes_at_the_same_point_are_ambiguous() {
     let mut i = input();
     i.definition.component_definition_id.0 = "synthetic-uno-coolant".into();
+    i.component.component_definition_id = i.definition.component_definition_id.clone();
     i.baselines.clear();
     i.rule = None;
     i.source = None;
@@ -397,11 +398,23 @@ fn distinct_coolant_full_changes_at_the_same_point_are_ambiguous() {
     let mut second = first.clone();
     second.action.action_id.0 = "other".into();
     i.actions = vec![first, second];
-    assert!(project_maintenance(&i).is_err());
+    for _ in 0..2 {
+        let error = project_maintenance(&i).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidValue);
+        assert_eq!(error.field.as_deref(), Some("baseline"));
+        assert_eq!(error.message, "Baseline ordering cannot be resolved");
+        i.actions.reverse();
+    }
     i.actions.reverse();
-    assert!(project_maintenance(&i).is_err());
-    i.actions[0].service_date = CivilDate::parse("2024-03-01").unwrap();
-    assert!(project_maintenance(&i).is_ok());
+    i.actions[1].service_date = CivilDate::parse("2024-03-01").unwrap();
+    let result = project_maintenance(&i).unwrap();
+    let full_change = result
+        .projection
+        .coolant_history
+        .unwrap()
+        .full_change
+        .unwrap();
+    assert_eq!(full_change.date.unwrap().as_str(), "2024-03-01");
 }
 
 #[test]
