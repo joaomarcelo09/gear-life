@@ -4,6 +4,7 @@ mod maintenance;
 mod projection;
 mod tire;
 pub use corrections::CorrectionRecords;
+pub use projection::StoredCoolantComparison;
 
 use std::fmt;
 use std::path::Path;
@@ -28,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/006_corrections.sql"),
     include_str!("../../../migrations/007_projection_declarations.sql"),
     include_str!("../../../migrations/008_tire_rotations.sql"),
+    include_str!("../../../migrations/009_coolant_comparisons.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

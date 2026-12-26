@@ -33,3 +33,21 @@ test('shared error contracts pass through the command client', async () => {
     await expect(commands.getVehicle({ vehicleId: 'v' })).rejects.toEqual(error);
   }
 });
+
+test('coolant commands preserve ownership, revision and reference envelopes', async () => {
+  invoke.mockClear();
+  const owner = { vehicleId: 'v', componentId: 'c' };
+  const reference = { name: 'Plan', vehicleComponentId: 'c', intervalKm: 10000, intervalMonths: null };
+  await commands.getCoolantProjection({ ...owner, asOfDate: '2024-03-01' });
+  await commands.listCoolantComparisons(owner);
+  await commands.createCoolantComparison({ ...owner, reference, reason: 'create' });
+  await commands.updateCoolantComparison({ ...owner, comparisonId: 'r', revision: 1, reference, reason: 'edit' });
+  await commands.removeCoolantComparison({ ...owner, comparisonId: 'r', revision: 2, reason: 'remove' });
+  expect(invoke.mock.calls).toEqual([
+    ['get_coolant_projection', { request: { ...owner, asOfDate: '2024-03-01' } }],
+    ['list_coolant_comparisons', { request: owner }],
+    ['create_coolant_comparison', { request: { ...owner, reference, reason: 'create' } }],
+    ['update_coolant_comparison', { request: { ...owner, comparisonId: 'r', revision: 1, reference, reason: 'edit' } }],
+    ['remove_coolant_comparison', { request: { ...owner, comparisonId: 'r', revision: 2, reason: 'remove' } }],
+  ]);
+});

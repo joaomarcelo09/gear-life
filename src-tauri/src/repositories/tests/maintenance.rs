@@ -965,3 +965,118 @@ fn measurements_are_atomic_audited_and_survive_reopen() {
         2.0
     );
 }
+
+#[test]
+fn coolant_comparisons_are_owned_revised_and_transactional() {
+    use gear_life_domain::{CoolantReference, IntervalKm};
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let components = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap();
+    let component = &components
+        .iter()
+        .find(|item| item.component.component_definition_id.0 == "synthetic-uno-coolant")
+        .unwrap()
+        .component
+        .vehicle_component_id;
+    let reference = CoolantReference {
+        name: "Plan".into(),
+        vehicle_component_id: component.clone(),
+        interval_km: Some(IntervalKm::new(10000).unwrap()),
+        interval_months: None,
+    };
+    assert!(repo
+        .create_coolant_comparison(&vehicle, reference.clone(), "")
+        .is_err());
+    assert!(repo
+        .coolant_comparisons(&vehicle, &component.0)
+        .unwrap()
+        .is_empty());
+    let created = repo
+        .create_coolant_comparison(&vehicle, reference.clone(), "create")
+        .unwrap();
+    assert!(repo.coolant_comparisons("other", &component.0).is_err());
+    assert!(repo
+        .update_coolant_comparison(
+            &vehicle,
+            &component.0,
+            &created.id,
+            1,
+            reference.clone(),
+            "edit"
+        )
+        .is_err());
+    let updated = repo
+        .update_coolant_comparison(&vehicle, &component.0, &created.id, 0, reference, "edit")
+        .unwrap();
+    assert_eq!(updated.revision, 1);
+    assert_eq!(
+        repo.coolant_projection(
+            &vehicle,
+            &component.0,
+            &CivilDate::parse("2024-03-01").unwrap()
+        )
+        .unwrap()
+        .comparisons
+        .len(),
+        1
+    );
+    assert!(repo
+        .remove_coolant_comparison(&vehicle, &component.0, &created.id, 0, "remove")
+        .is_err());
+    repo.remove_coolant_comparison(&vehicle, &component.0, &created.id, 1, "remove")
+        .unwrap();
+    assert!(repo
+        .coolant_comparisons(&vehicle, &component.0)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn coolant_comparisons_survive_restart_and_failed_audit_rolls_back() {
+    use gear_life_domain::{CoolantReference, IntervalKm};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coolant.sqlite");
+    let mut repo = Repository::open(&path).unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let components = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap();
+    let component = components
+        .iter()
+        .find(|item| item.component.component_definition_id.0 == "synthetic-uno-coolant")
+        .unwrap()
+        .component
+        .vehicle_component_id
+        .clone();
+    let reference = CoolantReference {
+        name: "Plan".into(),
+        vehicle_component_id: component.clone(),
+        interval_km: Some(IntervalKm::new(10000).unwrap()),
+        interval_months: None,
+    };
+    let saved = repo
+        .create_coolant_comparison(&vehicle, reference.clone(), "create")
+        .unwrap();
+    drop(repo);
+    let mut repo = Repository::open(&path).unwrap();
+    assert_eq!(
+        repo.coolant_comparisons(&vehicle, &component.0).unwrap(),
+        vec![saved.clone()]
+    );
+    assert!(repo
+        .update_coolant_comparison(&vehicle, &component.0, &saved.id, 0, reference, "")
+        .is_err());
+    assert!(repo
+        .remove_coolant_comparison(&vehicle, &component.0, &saved.id, 0, "")
+        .is_err());
+    assert_eq!(
+        repo.coolant_comparisons(&vehicle, &component.0).unwrap(),
+        vec![saved]
+    );
+}

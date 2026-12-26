@@ -1,4 +1,5 @@
 import { errorMessage } from './errors';
+import { CoolantProjections } from './CoolantProjections';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { commands, type Contracts, type Projection, type VehicleSummary, type Baseline, type UsageProfile } from './commands';
 import { componentLabel } from './CorrectionDetails';
@@ -123,10 +124,10 @@ function Assumptions({ p, baselines, reload, drafts, updateDrafts, onFailure }: 
     finally { setBusy(false); }
   }
   return <details><summary>Declarar premissas do usuário</summary>
-    <p>Valores aproximados declarados por você são premissas, não evidência verificada. A vida útil teórica exige uma referência de instalação.</p>
+    <p>{p.coolantHistory ? 'Valores aproximados declarados por você são premissas, não evidência verificada.' : 'Valores aproximados declarados por você são premissas, não evidência verificada. A vida útil teórica exige uma referência de instalação.'}</p>
     {baselines.map(baseline => <BaselineForm key={`${baseline.baselineId}:${baseline.revision}`} p={p} baseline={baseline} reload={reload} drafts={drafts} updateDrafts={updateDrafts} onFailure={onFailure} />)}
     <BaselineForm p={p} baseline={null} reload={reload} drafts={drafts} updateDrafts={updateDrafts} onFailure={onFailure} />
-    {(p.strategy === 'UNKNOWN' || p.strategy === 'THEORETICAL_LIFESPAN') && <form onSubmit={save} onChangeCapture={event => { const form = event.currentTarget; drafts.current[draftKey] = { lifespan: (form.elements.namedItem('lifespan') as HTMLInputElement).value, reason: (form.elements.namedItem('reason') as HTMLInputElement | null)?.value ?? '' }; updateDrafts(); }}><fieldset disabled={busy}><legend>Vida útil teórica declarada</legend>
+    {!p.coolantHistory && (p.strategy === 'UNKNOWN' || p.strategy === 'THEORETICAL_LIFESPAN') && <form onSubmit={save} onChangeCapture={event => { const form = event.currentTarget; drafts.current[draftKey] = { lifespan: (form.elements.namedItem('lifespan') as HTMLInputElement).value, reason: (form.elements.namedItem('reason') as HTMLInputElement | null)?.value ?? '' }; updateDrafts(); }}><fieldset disabled={busy}><legend>Vida útil teórica declarada</legend>
       <label>Vida útil estimada em km<input name="lifespan" required type="number" min="1" step="1" value={lifespan} onChange={e => setLifespan(e.target.value)} /></label>
       {p.userReference && <><p>Declarada em {p.userReference.createdAt} · revisão {p.userReference.revision}</p><label>Motivo da correção<input name="reason" required value={reason} onChange={e => setReason(e.target.value)} /></label></>}
       <button>{p.userReference ? 'Corrigir vida útil' : 'Salvar vida útil'}</button></fieldset></form>}
@@ -139,7 +140,7 @@ export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, 
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   function updateDrafts() { if (mounted.current) onDirtyChange?.(Object.keys(drafts.current).length > 0); }
-  const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; tireError: boolean; version: number; declarationVersion: number; vehicleId: string } | null>(null);
+  const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; actions: Contracts['correction_records'][1]['actions']; tireError: boolean; version: number; declarationVersion: number; vehicleId: string } | null>(null);
   const [declarationVersion, setDeclarationVersion] = useState(0);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -157,7 +158,7 @@ export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, 
     setError('');
     try {
       const [projections, components, records, tires] = await Promise.all([commands.getVehicleProjections({ vehicleId }), commands.listComponents({ vehicleId }), commands.correctionRecords({ vehicleId }), (hasTires(vehicle) ? commands.tireAssignments({ vehicleId }) : Promise.resolve(undefined)).then(value => ({ value, failed: false }), () => ({ value: undefined, failed: true }))]);
-      if (current === request.current) setData({ projections: projections.projections, components: tires.failed ? hideTirePositions(components.components) : bindTires(components.components, tires.value), baselines: records.baselines ?? [], tireError: tires.failed, version: refreshVersion, declarationVersion, vehicleId });
+      if (current === request.current) setData({ projections: projections.projections, components: tires.failed ? hideTirePositions(components.components) : bindTires(components.components, tires.value), baselines: records.baselines ?? [], actions: records.actions ?? [], tireError: tires.failed, version: refreshVersion, declarationVersion, vehicleId });
     } catch (error) {
       if (current !== request.current) return;
       setError('Não foi possível carregar as referências.');
@@ -176,7 +177,7 @@ export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, 
     {currentData && <><p>{currentData.projections.length} componentes · {currentData.projections.filter(p => p.trackingState !== 'UNKNOWN').length} acompanhados · {currentData.projections.filter(p => p.scheduleState === 'UNKNOWN').length} sem situação conhecida</p>
       {currentData.tireError && <p role="alert">Posições dos pneus indisponíveis.</p>}
       {currentData.projections.length === 0 && <p>Nenhum componente disponível.</p>}
-      {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{componentLabel(currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition)}</h3><ProjectionDetails projection={p} /><Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={invalidate} drafts={drafts} updateDrafts={updateDrafts} onFailure={message => { if (mounted.current && currentVehicle.current === vehicleId) { setSuccess(''); setSaveError(message); } }} /></article>)}
+      {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{componentLabel(currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition)}</h3>{p.coolantHistory ? <CoolantProjections vehicleId={vehicleId} componentId={p.vehicleComponentId} actions={currentData.actions.map(entry => entry.action).filter(action => action.vehicleComponentId === p.vehicleComponentId)} drafts={drafts} updateDrafts={updateDrafts} reload={invalidate} onFailure={message => { if (mounted.current && currentVehicle.current === vehicleId) { setSuccess(''); setSaveError(message); } }} /> : <ProjectionDetails projection={p} />}<Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={invalidate} drafts={drafts} updateDrafts={updateDrafts} onFailure={message => { if (mounted.current && currentVehicle.current === vehicleId) { setSuccess(''); setSaveError(message); } }} /></article>)}
     </>}
   </section>;
 }

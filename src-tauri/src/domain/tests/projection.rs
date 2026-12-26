@@ -440,3 +440,177 @@ fn declaration_mileage_is_validated_without_distance_schedule() {
         assert!(project_maintenance(&i).is_err());
     }
 }
+
+fn coolant_input() -> CoolantProjectionInput {
+    let mut history = input();
+    history.definition.component_definition_id.0 = "synthetic-uno-coolant".into();
+    history.component.component_definition_id = history.definition.component_definition_id.clone();
+    history.baselines[0].purpose = BaselinePurpose::CoolantFullChange;
+    history.rule = None;
+    history.source = None;
+    CoolantProjectionInput {
+        history,
+        template_id: TemplateId("t".into()),
+        template_version: Version::new(1).unwrap(),
+        variant: "synthetic".into(),
+        conditions: None,
+        official_rule: None,
+        comparisons: vec![CoolantReference {
+            name: "Planning".into(),
+            vehicle_component_id: VehicleComponentId("c".into()),
+            interval_km: Some(IntervalKm::new(10000).unwrap()),
+            interval_months: Some(IntervalMonths::new(1).unwrap()),
+        }],
+    }
+}
+
+fn fluid(operation: &str) -> FluidDetails {
+    serde_json::from_value(json!({"operation":operation,"contents":"COOLANT_WATER_MIXTURE","product":"Example","productForm":"CONCENTRATE","concentrationPercent":40.0,"concentrationBasis":"RESULTING_FILL","waterType":"DEMINERALIZED","waterDetails":null,"amount":null,"amountUnit":null,"observations":null,"evidenceReference":null,"source":null,"confidence":null})).unwrap()
+}
+
+fn eligible_coolant_input() -> CoolantProjectionInput {
+    let mut i = coolant_input();
+    let mut service = action("FLUID_CHANGE", "2024-01-31", 10000);
+    service.action.fluid_details = Some(fluid("FULL_CHANGE"));
+    i.history.baselines.clear();
+    i.history.actions.push(service);
+    let mut rule = input().rule.unwrap();
+    rule.component_definition_id = i.history.definition.component_definition_id.clone();
+    let mut source = input().source.unwrap();
+    source.variant = Some("synthetic".into());
+    i.official_rule = Some(CoolantRule {
+        rule,
+        source,
+        template_id: i.template_id.clone(),
+        template_version: i.template_version,
+        variant: i.variant.clone(),
+        conditions: None,
+        fill: fluid("FULL_CHANGE"),
+        compatible_additions: vec![fluid("TOP_UP")],
+    });
+    i
+}
+
+#[test]
+fn coolant_comparisons_preserve_partial_history_and_signed_limits() {
+    let mut i = coolant_input();
+    i.comparisons.push(CoolantReference {
+        name: "Distance".into(),
+        interval_months: None,
+        ..i.comparisons[0].clone()
+    });
+    let result = project_coolant(&i).unwrap();
+    assert_eq!(result.history.elapsed_km, Some(2000));
+    assert_eq!(result.comparisons[1].interval.distance_percent, Some(20.0));
+    assert_eq!(
+        result.comparisons[1].interval.remaining_km.unwrap().get(),
+        8000
+    );
+    assert_eq!(
+        result.comparisons[1].evidence_class,
+        EvidenceClass::UserAssumption
+    );
+    assert_eq!(
+        result.comparisons[0]
+            .interval
+            .target_date
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "2024-02-29"
+    );
+    assert_eq!(result.comparisons[0].interval.remaining_days, Some(-31));
+    assert_eq!(result.comparisons[0].interval.state, ScheduleState::Overdue);
+    assert!(result.official.is_none());
+    i.history.baselines[0].km = None;
+    let result = project_coolant(&i).unwrap();
+    assert!(result.comparisons[0].interval.partial_coverage);
+    assert_eq!(result.comparisons[0].interval.state, ScheduleState::Overdue);
+    assert!(result.comparisons[0].interval.remaining_km.is_none());
+    i.history.baselines[0].km = Some(Kilometres::new(10000).unwrap());
+    i.history.baselines[0].date = None;
+    let result = project_coolant(&i).unwrap();
+    assert!(result.comparisons[0].interval.partial_coverage);
+    assert_eq!(result.comparisons[0].interval.state, ScheduleState::Unknown);
+    assert_eq!(result.history.elapsed_days, None);
+    i.history.baselines.clear();
+    let result = project_coolant(&i).unwrap();
+    assert!(result.history.elapsed_km.is_none());
+    assert!(result.comparisons[0].interval.target_km.is_none());
+    assert!(result.comparisons[0].interval.remaining_days.is_none());
+}
+
+#[test]
+fn coolant_reviewed_rules_require_matching_evidence_and_fill() {
+    let i = eligible_coolant_input();
+    let result = project_coolant(&i).unwrap();
+    assert_eq!(result.official.unwrap().remaining_km.unwrap().get(), 8000);
+    for mutation in 0..9 {
+        let mut case = i.clone();
+        let candidate = case.official_rule.as_mut().unwrap();
+        match mutation {
+            0 => candidate.template_id.0 = "other".into(),
+            1 => candidate.template_version = Version::new(2).unwrap(),
+            2 => candidate.rule.component_definition_id.0 = "other".into(),
+            3 => candidate.rule.usage_profile = UsageProfile::Severe,
+            4 => candidate.source.review_status = ReviewStatus::Draft,
+            5 => candidate.rule.review_status = ReviewStatus::Draft,
+            6 => candidate.fill.product = Some("other".into()),
+            7 => candidate.rule.reset_actions.clear(),
+            _ => candidate.conditions = Some("different".into()),
+        }
+        assert!(
+            project_coolant(&case).unwrap().official.is_none(),
+            "case {mutation}"
+        );
+    }
+    let mut case = i.clone();
+    let mut addition = action("FLUID_TOP_UP", "2024-02-01", 10500);
+    addition.action.fluid_details = Some(fluid("TOP_UP"));
+    case.history.actions.push(addition);
+    assert!(project_coolant(&case).unwrap().official.is_some());
+    case.history.actions[1].action.fluid_details = None;
+    let result = project_coolant(&case).unwrap();
+    assert!(result.official.is_none());
+    assert_eq!(result.history.elapsed_km, Some(2000));
+    assert_eq!(
+        result.comparisons[0].interval.remaining_km.unwrap().get(),
+        8000
+    );
+}
+
+#[test]
+fn coolant_rejects_invalid_inputs_and_marks_stale_readings() {
+    let mut i = coolant_input();
+    i.history.as_of_date = CivilDate::parse("2024-04-01").unwrap();
+    i.history.baselines[0].precision = BaselinePrecision::Approximate;
+    let result = project_coolant(&i).unwrap();
+    assert!(result.mileage_is_stale);
+    assert_eq!(result.reading_date.unwrap().as_str(), "2024-03-31");
+    assert_eq!(
+        result.history.full_change.unwrap().precision,
+        BaselinePrecision::Approximate
+    );
+    i.comparisons[0].vehicle_component_id.0 = "other".into();
+    assert!(project_coolant(&i).is_err());
+    i.comparisons[0].vehicle_component_id.0 = "c".into();
+    i.history.baselines[0].date = Some(CivilDate::parse("2025-01-01").unwrap());
+    assert!(project_coolant(&i).is_err());
+}
+
+#[test]
+fn coolant_history_rejects_conflicts_and_does_not_use_earlier_readings() {
+    let mut i = coolant_input();
+    i.history.latest_reading.as_mut().unwrap().reading_date =
+        CivilDate::parse("2024-01-01").unwrap();
+    i.history.latest_reading.as_mut().unwrap().km = Kilometres::new(9000).unwrap();
+    let result = project_coolant(&i).unwrap();
+    assert_eq!(result.history.elapsed_km, None);
+    assert_eq!(result.comparisons[0].interval.remaining_km, None);
+    let mut conflicting = i.history.baselines[0].clone();
+    conflicting.baseline_id.0 = "other".into();
+    conflicting.date = Some(CivilDate::parse("2024-02-01").unwrap());
+    conflicting.km = Some(Kilometres::new(9500).unwrap());
+    i.history.baselines.push(conflicting);
+    assert!(project_coolant(&i).is_err());
+}

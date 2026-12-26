@@ -35,7 +35,17 @@ export type TireAssignment = { position: TirePosition; vehicleComponentId: strin
 export type TireAssignmentState = { vehicleId: string; revision: number; assignments: TireAssignment[] };
 export type TireRotation = { rotationId: string; vehicleId: string; rotationDate: string; km: number; notes: string | null; revision: number; assignmentRevision: number; before: TireAssignment[]; after: TireAssignment[] };
 export type RecordTireRotationRequest = { vehicleId: string; expectedRevision: number; rotationDate: string; km: number; notes?: string | null; before: TireAssignment[]; after: TireAssignment[] };
+export type CoolantReference = { name: string; vehicleComponentId: string; intervalKm: number | null; intervalMonths: number | null };
+export type StoredCoolantComparison = { id: string; reference: CoolantReference; revision: number };
+export type CoolantInterval = { targetKm: number | null; remainingKm: number | null; targetDate: string | null; remainingDays: number | null; distancePercent: number | null; calendarPercent: number | null; consumedPercent: number | null; partialCoverage: boolean; state: Projection['scheduleState'] };
+export type CoolantProjection = { history: NonNullable<Projection['coolantHistory']>; readingDate: string | null; mileageIsStale: boolean; official: CoolantInterval | null; officialRule: ReferenceRule | null; officialSource: Source | null; comparisons: { reference: CoolantReference; evidenceClass: EvidenceClass; interval: CoolantInterval }[] };
+type CoolantOwner = { vehicleId: string; componentId: string };
 export type Contracts = {
+  get_coolant_projection: [CoolantOwner & { asOfDate?: string | null }, CoolantProjection];
+  list_coolant_comparisons: [CoolantOwner, StoredCoolantComparison[]];
+  create_coolant_comparison: [CoolantOwner & { reference: CoolantReference; reason: string }, StoredCoolantComparison];
+  update_coolant_comparison: [CoolantOwner & { comparisonId: string; revision: number; reference: CoolantReference; reason: string }, StoredCoolantComparison];
+  remove_coolant_comparison: [CoolantOwner & { comparisonId: string; revision: number; reason: string }, null];
   tire_assignments: [{ vehicleId: string }, TireAssignmentState];
   tire_rotations: [{ vehicleId: string }, TireRotation[]];
   record_tire_rotation: [RecordTireRotationRequest, TireRotation];
@@ -64,6 +74,11 @@ function call<K extends keyof Contracts>(name: K, request: Contracts[K][0]): Pro
 }
 
 export const commands = {
+  getCoolantProjection: (request: Contracts['get_coolant_projection'][0]) => call('get_coolant_projection', request),
+  listCoolantComparisons: (request: Contracts['list_coolant_comparisons'][0]) => call('list_coolant_comparisons', request),
+  createCoolantComparison: (request: Contracts['create_coolant_comparison'][0]) => call('create_coolant_comparison', request),
+  updateCoolantComparison: (request: Contracts['update_coolant_comparison'][0]) => call('update_coolant_comparison', request),
+  removeCoolantComparison: (request: Contracts['remove_coolant_comparison'][0]) => call('remove_coolant_comparison', request),
   tireAssignments: (request: Contracts['tire_assignments'][0]) => call('tire_assignments', request),
   tireRotations: (request: Contracts['tire_rotations'][0]) => call('tire_rotations', request),
   recordTireRotation: (request: Contracts['record_tire_rotation'][0]) => call('record_tire_rotation', request),

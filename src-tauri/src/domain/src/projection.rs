@@ -368,6 +368,12 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
             .as_ref()
             .and_then(|base| base.km)
             .zip(input.latest_reading.as_ref())
+            .filter(|(_, reading)| {
+                full_change
+                    .as_ref()
+                    .and_then(|base| base.date.as_ref())
+                    .is_none_or(|day| reading.reading_date >= *day)
+            })
             .and_then(|(base, reading)| reading.km.get().checked_sub(base.get()));
         Some(CoolantHistory {
             full_change,
@@ -565,5 +571,283 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
             .as_ref()
             .is_some_and(|r| r.reading_date < input.as_of_date),
         evidence_class,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoolantReference {
+    pub name: String,
+    pub vehicle_component_id: VehicleComponentId,
+    pub interval_km: Option<IntervalKm>,
+    pub interval_months: Option<IntervalMonths>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoolantRule {
+    pub rule: ReferenceRule,
+    pub source: Source,
+    pub template_id: TemplateId,
+    pub template_version: Version,
+    pub variant: String,
+    pub conditions: Option<String>,
+    pub fill: FluidDetails,
+    pub compatible_additions: Vec<FluidDetails>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoolantProjectionInput {
+    pub history: ProjectionInput,
+    pub template_id: TemplateId,
+    pub template_version: Version,
+    pub variant: String,
+    pub conditions: Option<String>,
+    pub official_rule: Option<CoolantRule>,
+    pub comparisons: Vec<CoolantReference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoolantInterval {
+    pub target_km: Option<Kilometres>,
+    pub remaining_km: Option<SignedKilometres>,
+    pub target_date: Option<CivilDate>,
+    pub remaining_days: Option<i64>,
+    pub distance_percent: Option<f64>,
+    pub calendar_percent: Option<f64>,
+    pub consumed_percent: Option<f64>,
+    pub partial_coverage: bool,
+    pub state: ScheduleState,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoolantComparison {
+    pub reference: CoolantReference,
+    pub evidence_class: EvidenceClass,
+    pub interval: CoolantInterval,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoolantProjection {
+    pub history: CoolantHistory,
+    pub reading_date: Option<CivilDate>,
+    pub mileage_is_stale: bool,
+    pub official: Option<CoolantInterval>,
+    pub official_rule: Option<ReferenceRule>,
+    pub official_source: Option<Source>,
+    pub comparisons: Vec<CoolantComparison>,
+}
+
+fn coolant_interval(
+    history: &CoolantHistory,
+    as_of: &CivilDate,
+    km: Option<IntervalKm>,
+    months: Option<IntervalMonths>,
+) -> DomainResult<CoolantInterval> {
+    let target_km = history
+        .full_change
+        .as_ref()
+        .and_then(|b| b.km)
+        .zip(km)
+        .map(|(base, interval)| {
+            base.get()
+                .checked_add(interval.get())
+                .ok_or_else(|| invalid("intervalKm", "Target mileage is too large"))
+                .and_then(Kilometres::new)
+        })
+        .transpose()?;
+    let remaining_km = history
+        .elapsed_km
+        .zip(km)
+        .map(|(elapsed, interval)| SignedKilometres::new(interval.get() as i64 - elapsed as i64))
+        .transpose()?;
+    let distance_percent = history
+        .elapsed_km
+        .zip(km)
+        .map(|(elapsed, interval)| elapsed as f64 * 100.0 / interval.get() as f64);
+    let mut target_date = None;
+    let mut remaining_days = None;
+    let mut calendar_percent = None;
+    if let Some((start, interval)) = history
+        .full_change
+        .as_ref()
+        .and_then(|b| b.date.as_ref())
+        .zip(months)
+    {
+        let count = u32::try_from(interval.get())
+            .map_err(|_| invalid("intervalMonths", "Calendar interval is too large"))?;
+        let start = date(start);
+        let end = start
+            .checked_add_months(Months::new(count))
+            .ok_or_else(|| invalid("intervalMonths", "Due date is outside the supported range"))?;
+        target_date = Some(CivilDate::parse(&end.format("%Y-%m-%d").to_string())?);
+        remaining_days = Some(end.signed_duration_since(date(as_of)).num_days());
+        calendar_percent = Some(
+            date(as_of).signed_duration_since(start).num_days() as f64 * 100.0
+                / end.signed_duration_since(start).num_days() as f64,
+        );
+    }
+    let partial_coverage = (km.is_some() && distance_percent.is_none())
+        || (months.is_some() && calendar_percent.is_none());
+    let consumed_percent = match (distance_percent, calendar_percent) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    Ok(CoolantInterval {
+        target_km,
+        remaining_km,
+        target_date,
+        remaining_days,
+        distance_percent,
+        calendar_percent,
+        consumed_percent,
+        partial_coverage,
+        state: classify(consumed_percent.map(|p| p / 100.0), partial_coverage, false),
+    })
+}
+
+fn coolant_rule_applies(
+    input: &CoolantProjectionInput,
+    history: &CoolantHistory,
+    candidate: &CoolantRule,
+) -> bool {
+    let rule = &candidate.rule;
+    let source = &candidate.source;
+    if candidate.template_id != input.template_id
+        || candidate.template_version != input.template_version
+        || candidate.variant.trim().is_empty()
+        || candidate.variant != input.variant
+        || candidate.conditions != input.conditions
+        || rule.conditions != candidate.conditions
+        || source.conditions != candidate.conditions
+        || source.variant.as_deref() != Some(candidate.variant.as_str())
+        || rule.component_definition_id != input.history.definition.component_definition_id
+        || rule.usage_profile != input.history.usage_profile
+        || rule.usage_profile == UsageProfile::Unknown
+        || rule.strategy != Strategy::OfficialInterval
+        || rule.evidence_class != EvidenceClass::Official
+        || rule.review_status != ReviewStatus::Verified
+        || source.review_status != ReviewStatus::Verified
+        || source.evidence_class != EvidenceClass::Official
+        || rule.source_id.as_ref() != Some(&source.source_id)
+        || (rule.interval_km.is_none() && rule.interval_months.is_none())
+        || !rule.reset_actions.contains(&ActionType::FluidChange)
+        || candidate.fill.operation != FluidOperation::FullChange
+        || candidate.fill.validate().is_err()
+    {
+        return false;
+    }
+    let Some(base) = &history.full_change else {
+        return false;
+    };
+    let Some(action) = &base.action else {
+        return false;
+    };
+    if action.action.fluid_details.as_ref() != Some(&candidate.fill) {
+        return false;
+    }
+    for addition in input
+        .history
+        .actions
+        .iter()
+        .filter(|a| a.action.r#type == ActionType::FluidTopUp)
+    {
+        if addition.service_date < action.service_date || addition.km < action.km {
+            continue;
+        }
+        if addition.service_date == action.service_date && addition.km == action.km {
+            return false;
+        }
+        if !addition
+            .action
+            .fluid_details
+            .as_ref()
+            .is_some_and(|details| {
+                details.operation == FluidOperation::TopUp
+                    && details.validate().is_ok()
+                    && candidate.compatible_additions.contains(details)
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantProjection> {
+    let mut factual = input.history.clone();
+    factual.rule = None;
+    factual.source = None;
+    factual.user_reference = None;
+    if factual.definition.component_definition_id.0 != "synthetic-uno-coolant"
+        || factual.definition.template_id != input.template_id
+        || factual.definition.template_version != input.template_version
+        || input.variant.trim().is_empty()
+    {
+        return Err(invalid(
+            "component",
+            "Coolant and pinned template do not match",
+        ));
+    }
+    let history = project_maintenance(&factual)?
+        .projection
+        .coolant_history
+        .expect("coolant component");
+    let eligible = input
+        .official_rule
+        .as_ref()
+        .filter(|rule| coolant_rule_applies(input, &history, rule));
+    let official = eligible
+        .map(|rule| {
+            coolant_interval(
+                &history,
+                &factual.as_of_date,
+                rule.rule.interval_km,
+                rule.rule.interval_months,
+            )
+        })
+        .transpose()?;
+    let mut comparisons = Vec::new();
+    for reference in &input.comparisons {
+        required(&reference.name, "name")?;
+        if reference.vehicle_component_id != factual.component.vehicle_component_id {
+            return Err(invalid(
+                "userReference",
+                "Reference belongs to another component",
+            ));
+        }
+        if reference.interval_km.is_none() && reference.interval_months.is_none() {
+            return Err(invalid(
+                "userReference",
+                "Reference requires a distance or calendar interval",
+            ));
+        }
+        comparisons.push(CoolantComparison {
+            reference: reference.clone(),
+            evidence_class: EvidenceClass::UserAssumption,
+            interval: coolant_interval(
+                &history,
+                &factual.as_of_date,
+                reference.interval_km,
+                reference.interval_months,
+            )?,
+        });
+    }
+    Ok(CoolantProjection {
+        history,
+        reading_date: factual
+            .latest_reading
+            .as_ref()
+            .map(|r| r.reading_date.clone()),
+        mileage_is_stale: factual
+            .latest_reading
+            .as_ref()
+            .is_some_and(|r| r.reading_date < factual.as_of_date),
+        official,
+        official_rule: eligible.map(|r| r.rule.clone()),
+        official_source: eligible.map(|r| r.source.clone()),
+        comparisons,
     })
 }

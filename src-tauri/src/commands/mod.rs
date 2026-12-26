@@ -272,6 +272,111 @@ pub fn clear_user_reference(
         Ok(ClearUserReferenceResponse {})
     })
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CoolantRequest {
+    vehicle_id: String,
+    component_id: String,
+    as_of_date: Option<CivilDate>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CoolantMutation {
+    vehicle_id: String,
+    component_id: String,
+    comparison_id: Option<String>,
+    revision: Option<u64>,
+    reference: Option<CoolantReference>,
+    reason: String,
+}
+
+#[tauri::command]
+pub fn get_coolant_projection(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<CoolantProjection, IpcError> {
+    let request: CoolantRequest = decode(request)?;
+    database.with_repository(|r| {
+        r.coolant_projection(
+            &request.vehicle_id,
+            &request.component_id,
+            &request.as_of_date.unwrap_or_else(today),
+        )
+        .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn list_coolant_comparisons(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<Vec<gear_life_repositories::StoredCoolantComparison>, IpcError> {
+    let request: CoolantRequest = decode(request)?;
+    database.with_repository(|r| {
+        r.coolant_comparisons(&request.vehicle_id, &request.component_id)
+            .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn create_coolant_comparison(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<gear_life_repositories::StoredCoolantComparison, IpcError> {
+    let request: CoolantMutation = decode(request)?;
+    let reference = request.reference.ok_or_else(invalid)?;
+    if reference.vehicle_component_id.0 != request.component_id {
+        return Err(invalid());
+    }
+    database.with_repository(|r| {
+        r.create_coolant_comparison(&request.vehicle_id, reference, &request.reason)
+            .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn update_coolant_comparison(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<gear_life_repositories::StoredCoolantComparison, IpcError> {
+    let request: CoolantMutation = decode(request)?;
+    let comparison = request.comparison_id.ok_or_else(invalid)?;
+    let revision = request.revision.ok_or_else(invalid)?;
+    let reference = request.reference.ok_or_else(invalid)?;
+    database.with_repository(|r| {
+        r.update_coolant_comparison(
+            &request.vehicle_id,
+            &request.component_id,
+            &comparison,
+            revision,
+            reference,
+            &request.reason,
+        )
+        .map_err(garage_error)
+    })
+}
+
+#[tauri::command]
+pub fn remove_coolant_comparison(
+    request: Option<Value>,
+    database: tauri::State<'_, Database>,
+) -> Result<(), IpcError> {
+    let request: CoolantMutation = decode(request)?;
+    let comparison = request.comparison_id.ok_or_else(invalid)?;
+    let revision = request.revision.ok_or_else(invalid)?;
+    database.with_repository(|r| {
+        r.remove_coolant_comparison(
+            &request.vehicle_id,
+            &request.component_id,
+            &comparison,
+            revision,
+            &request.reason,
+        )
+        .map_err(garage_error)
+    })
+}
+
 #[tauri::command]
 pub fn record_odometer(
     request: Option<Value>,
@@ -719,6 +824,11 @@ mod tests {
                 create_vehicle,
                 get_vehicle,
                 list_components,
+                get_coolant_projection,
+                list_coolant_comparisons,
+                create_coolant_comparison,
+                update_coolant_comparison,
+                remove_coolant_comparison,
                 get_component_projection,
                 get_vehicle_projections,
                 declare_baseline,
@@ -747,6 +857,11 @@ mod tests {
             "create_vehicle",
             "get_vehicle",
             "list_components",
+            "get_coolant_projection",
+            "list_coolant_comparisons",
+            "create_coolant_comparison",
+            "update_coolant_comparison",
+            "remove_coolant_comparison",
             "get_component_projection",
             "get_vehicle_projections",
             "declare_baseline",
