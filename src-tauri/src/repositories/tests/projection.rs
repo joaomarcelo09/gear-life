@@ -496,12 +496,26 @@ fn correction_records_include_user_references_for_only_their_vehicle() {
     repository.import_catalog(&catalog().to_string()).unwrap();
     let (vehicle, components) = create(&mut repository, "SEVERE");
     let (other, _) = create(&mut repository, "SEVERE");
-    let reference = repository.set_user_reference(&request(json!({"vehicleComponentId":components[0],"lifespanKm":10000}))).unwrap();
+    let reference = repository
+        .set_user_reference(&request(
+            json!({"vehicleComponentId":components[0],"lifespanKm":10000}),
+        ))
+        .unwrap();
     let records = repository.correction_records(&vehicle).unwrap();
     assert_eq!(records.user_references.len(), 1);
-    assert_eq!(records.user_references[0].reference_id, reference.reference_id);
-    assert_eq!(records.user_references[0].vehicle_component_id, reference.vehicle_component_id);
-    assert!(repository.correction_records(&other).unwrap().user_references.is_empty());
+    assert_eq!(
+        records.user_references[0].reference_id,
+        reference.reference_id
+    );
+    assert_eq!(
+        records.user_references[0].vehicle_component_id,
+        reference.vehicle_component_id
+    );
+    assert!(repository
+        .correction_records(&other)
+        .unwrap()
+        .user_references
+        .is_empty());
 }
 
 #[test]

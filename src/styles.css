@@ -32,12 +32,14 @@ button:disabled { opacity: .6; }
 .template-details { margin: 0; overflow-wrap: anywhere; }
 
 fieldset { display: grid; gap: 12px; min-width: 0; border: 1px solid #546a74; border-radius: 8px; padding: 12px; }
+legend { max-width: min(100%, calc(100vw - 100px)); white-space: normal; overflow-wrap: anywhere; }
+article { min-width: 0; overflow-wrap: anywhere; }
 textarea { width: 100%; min-height: 70px; padding: 10px; font: inherit; }
 textarea:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
 .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .projection-details { overflow-wrap: anywhere; }
 .projection-details progress { width: min(100%, 320px); accent-color: #7cd5bf; }
-.projection-details summary, details > summary { cursor: pointer; }
+.projection-details summary, details > summary { cursor: pointer; min-height: 32px; padding-block: 6px; box-sizing: border-box; }
 summary:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
 .schedule-due, .schedule-overdue { color: #ffb6a8; }
 .schedule-due_soon, .schedule-inspection_required { color: #ffe2a5; }
