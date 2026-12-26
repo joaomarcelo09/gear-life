@@ -387,6 +387,24 @@ fn equal_mileage_with_missing_date_is_rejected_in_both_orders() {
 }
 
 #[test]
+fn distinct_coolant_full_changes_at_the_same_point_are_ambiguous() {
+    let mut i = input();
+    i.definition.component_definition_id.0 = "synthetic-uno-coolant".into();
+    i.baselines.clear();
+    i.rule = None;
+    i.source = None;
+    let first = action("FLUID_CHANGE", "2024-02-01", 11000);
+    let mut second = first.clone();
+    second.action.action_id.0 = "other".into();
+    i.actions = vec![first, second];
+    assert!(project_maintenance(&i).is_err());
+    i.actions.reverse();
+    assert!(project_maintenance(&i).is_err());
+    i.actions[0].service_date = CivilDate::parse("2024-03-01").unwrap();
+    assert!(project_maintenance(&i).is_ok());
+}
+
+#[test]
 fn declaration_mileage_is_validated_without_distance_schedule() {
     for mode in 0..3 {
         let mut i = input();

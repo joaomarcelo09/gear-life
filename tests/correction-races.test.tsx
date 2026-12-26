@@ -173,6 +173,27 @@ test('action editor submits the revision paired with displayed action values', a
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ expectedRevision: 2, replacementValues: expect.objectContaining({ findings: 'new' }) }) })));
 });
 
+test('changing the correction component clears the old rule pair', async () => {
+  const action = { actionId: 'a', eventId: 'e', vehicleComponentId: 'c', type: 'REPAIR', findings: null, baselinePrecision: 'EXACT', ruleId: 'old-rule', ruleVersion: 3 };
+  desktop(() => Promise.resolve({ ...records('v1'), actions: [{ action, revision: 0 }] }));
+  invoke.mockImplementation((name: string) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: [makeVehicle('v1', 'Primeiro')] });
+    if (name === 'correction_records') return Promise.resolve({ ...records('v1'), actions: [{ action, revision: 0 }] });
+    if (name === 'list_components') return Promise.resolve({ components: [{ component: { vehicleComponentId: 'c' }, definition: { displayName: 'Motor' } }, { component: { vehicleComponentId: 'd' }, definition: { displayName: 'Freio' } }] });
+    if (name === 'list_maintenance_history') return Promise.resolve({ entries: [{ event: { eventId: 'e', serviceDate: '2024-02-01', km: 100, costCents: null, revision: 0 }, actions: [action] }] });
+    if (name === 'correct_record') return Promise.reject({ code: 'REVISION_CONFLICT' });
+    return Promise.resolve({});
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Corrigir ação' }));
+  fireEvent.change(screen.getByLabelText('Componente'), { target: { value: 'd' } });
+  fireEvent.change(screen.getByLabelText('Motivo da correção'), { target: { value: 'ajuste' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar correção' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('correct_record', expect.objectContaining({ request: expect.objectContaining({ replacementValues: expect.objectContaining({ vehicleComponentId: 'd', ruleId: null, ruleVersion: null }) }) })));
+});
+
 test('audit renders free text literally, including inherited property names', async () => {
   desktop(() => Promise.resolve({ ...records('v1'), audits: [{ auditId: 'audit', entityType: 'MAINTENANCE_EVENT', priorRevision: 0, newRevision: 1, priorValues: { notes: 'REPAIR' }, newValues: { notes: '__proto__' }, reason: 'teste', correctedAt: '2024-01-01' }] }));
   fireEvent.click((await screen.findAllByRole('button', { name: /Registros e correções/i }))[0]);

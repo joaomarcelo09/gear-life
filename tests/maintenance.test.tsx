@@ -160,3 +160,50 @@ test('filters coolant additions separately from complete changes', () => {
   expect(within(screen.getByRole('list')).getByText('complemento')).toBeTruthy();
   expect(within(screen.getByRole('list')).queryByText('troca')).toBeNull();
 });
+
+test('requires an explicit concentration basis and saves action evidence', async () => {
+  const save = vi.spyOn(commands, 'recordMaintenance').mockResolvedValue({} as Contracts['record_maintenance'][1]);
+  render(<MaintenanceEntry vehicleId="v" components={coolantComponents} busy={false} setBusy={() => {}} onSaved={async () => {}} />);
+  fireEvent.change(screen.getByLabelText('Data do serviço'), { target: { value: '2024-03-01' } });
+  fireEvent.change(screen.getByLabelText('Quilometragem do serviço'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Componente da ação'), { target: { value: 'one' } });
+  fireEvent.change(screen.getByLabelText('Tipo da ação'), { target: { value: 'FLUID_TOP_UP' } });
+  fireEvent.change(screen.getByLabelText('Concentração informada (%)'), { target: { value: '40' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect(screen.getByRole('alert').textContent).toContain('base da concentração');
+  fireEvent.change(screen.getByLabelText('Base da concentração'), { target: { value: 'ADDED_MIXTURE' } });
+  fireEvent.change(screen.getByLabelText('Tipo da ação'), { target: { value: 'FLUID_CHANGE' } });
+  expect((screen.getByLabelText('Base da concentração') as HTMLSelectElement).value).toBe('');
+  fireEvent.change(screen.getByLabelText('Base da concentração'), { target: { value: 'PRODUCT' } });
+  fireEvent.change(screen.getByLabelText('Quantidade do líquido (opcional)'), { target: { value: '1,5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  expect(screen.getByRole('alert').textContent).toContain('quantidade e sua unidade');
+  fireEvent.change(screen.getByLabelText('Unidade da quantidade (opcional)'), { target: { value: 'L' } });
+  fireEvent.change(screen.getByLabelText('Comprovante do líquido (opcional)'), { target: { value: 'recibo' } });
+  fireEvent.change(screen.getByLabelText('Fonte do líquido (opcional)'), { target: { value: 'oficina' } });
+  fireEvent.change(screen.getByLabelText('Confiança da informação (opcional)'), { target: { value: 'alta' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Salvar manutenção' }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].actions[0].fluidDetails).toMatchObject({ concentrationBasis: 'PRODUCT', amount: 1.5, amountUnit: 'L', evidenceReference: 'recibo', source: 'oficina', confidence: 'alta' });
+});
+
+test('adapts structured and legacy coolant corrections without losing evidence', async () => {
+  const { CorrectionEditor, FluidDisplay } = await import('../src/CorrectionDetails');
+  const { fluidDraft, fluidDetails } = await import('../src/FluidFields');
+  const original = { operation: 'TOP_UP' as const, contents: 'UNKNOWN' as const, product: null, productForm: 'UNKNOWN' as const, concentrationPercent: 30, concentrationBasis: 'ADDED_MIXTURE' as const, waterType: 'UNKNOWN' as const, waterDetails: null, amount: 2, amountUnit: 'L', observations: null, evidenceReference: 'nota', source: 'mecânico', confidence: 'alta' };
+  function Editor({ legacy }: { legacy: boolean }) {
+    const [editing, setEditing] = useState({ entityType: 'MAINTENANCE_ACTION' as const, entityId: 'a', expectedRevision: 0, values: { vehicleComponentId: 'one', type: legacy ? 'FLUID_CHANGE' : 'FLUID_TOP_UP' }, ...(legacy ? {} : { fluid: original, fluidDraft: fluidDraft(original) }) });
+    return <CorrectionEditor editing={editing} setEditing={value => { if (value) setEditing(value as typeof editing); }} components={coolantComponents} reason="" setReason={() => {}} busy={false} onSubmit={e => e.preventDefault()} />;
+  }
+  const view = render(<Editor legacy={false} />);
+  fireEvent.change(screen.getByLabelText('Tipo de ação'), { target: { value: 'FLUID_CHANGE' } });
+  expect((screen.getByLabelText('Base da concentração') as HTMLSelectElement).value).toBe('');
+  expect((screen.getByLabelText('Comprovante do líquido (opcional)') as HTMLInputElement).value).toBe('nota');
+  view.unmount();
+  render(<Editor legacy />);
+  fireEvent.change(screen.getByLabelText('Tipo de ação'), { target: { value: 'FLUID_TOP_UP' } });
+  expect(screen.getByLabelText('Conteúdo adicionado')).toBeTruthy();
+  cleanup();
+  render(<FluidDisplay details={fluidDetails('FLUID_TOP_UP', fluidDraft(original))} />);
+  expect(screen.getByText(/Quantidade: 2 L.*Comprovante: nota.*Fonte: mecânico.*Confiança: alta/)).toBeTruthy();
+});

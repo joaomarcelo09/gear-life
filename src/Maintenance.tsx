@@ -1,5 +1,5 @@
 import { errorMessage } from './errors';
-import { blankFluid, fluidDetails, FluidFields, type FluidDraft } from './FluidFields';
+import { adaptFluid, blankFluid, fluidDetails, fluidError, FluidFields, type FluidDraft } from './FluidFields';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { commands, type ActionType, type Contracts, type Precision } from './commands';
 import { componentLabel, labels } from './CorrectionDetails';
@@ -38,8 +38,8 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
     for (const action of actions) {
       const coolant = components.some(item => item.component.vehicleComponentId === action.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant');
       if (!coolant || !['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(action.type)) continue;
-      const concentration = action.fluid.concentration.trim();
-      if (action.fluid.contents !== 'WATER_ONLY' && concentration && (!/^\d+(?:[,.]\d+)?$/.test(concentration) || Number(concentration.replace(',', '.')) > 100)) { setError('Informe uma concentração entre 0 e 100%.'); return; }
+      const issue = fluidError(action.fluid);
+      if (issue) { setError(issue); return; }
     }
     if (startWrite && !startWrite()) return;
     setBusy(true);
@@ -67,8 +67,8 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
         <label>Observações<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
         <label>Referência do comprovante<input value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
         {actions.map((action, index) => <fieldset key={index}><legend>Ação {index + 1}</legend>
-          <label>Componente da ação<select required value={action.vehicleComponentId} onChange={e => update(index, { vehicleComponentId: e.target.value, ...(['FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(action.type) && !components.some(item => item.component.vehicleComponentId === e.target.value && item.definition.componentDefinitionId === 'synthetic-uno-coolant') ? { type: 'INSPECTION' as const } : {}) })}><option value="">Selecione</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{componentLabel(item.definition)} · {item.definition.system}{components.filter(other => other.definition.displayName === item.definition.displayName && other.definition.position === item.definition.position && other.definition.system === item.definition.system).length > 1 && ` · ${item.component.vehicleComponentId}`}</option>)}</select></label>
-          <label>Tipo da ação<select value={action.type} onChange={e => update(index, { type: e.target.value as ActionType })}>{types.map(type => <option key={type} value={type}>{labels[type]}</option>)}{components.some(item => item.component.vehicleComponentId === action.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant') && <><option value="FLUID_TOP_UP">Complemento de líquido</option><option value="FLUID_EXISTING_FILL">Conteúdo existente observado</option></>}</select></label>
+          <label>Componente da ação<select required value={action.vehicleComponentId} onChange={e => update(index, { vehicleComponentId: e.target.value, ...(['FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(action.type) && !components.some(item => item.component.vehicleComponentId === e.target.value && item.definition.componentDefinitionId === 'synthetic-uno-coolant') ? { type: 'INSPECTION' as const, fluid: adaptFluid(action.fluid, 'INSPECTION') } : {}) })}><option value="">Selecione</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{componentLabel(item.definition)} · {item.definition.system}{components.filter(other => other.definition.displayName === item.definition.displayName && other.definition.position === item.definition.position && other.definition.system === item.definition.system).length > 1 && ` · ${item.component.vehicleComponentId}`}</option>)}</select></label>
+          <label>Tipo da ação<select value={action.type} onChange={e => update(index, { type: e.target.value as ActionType, fluid: adaptFluid(action.fluid, e.target.value) })}>{types.map(type => <option key={type} value={type}>{labels[type]}</option>)}{components.some(item => item.component.vehicleComponentId === action.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant') && <><option value="FLUID_TOP_UP">Complemento de líquido</option><option value="FLUID_EXISTING_FILL">Conteúdo existente observado</option></>}</select></label>
           {components.some(item => item.component.vehicleComponentId === action.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant') && ['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(action.type) && <FluidFields type={action.type} draft={action.fluid} onChange={value => update(index, { fluid: { ...action.fluid, ...value } })} />}
           <label>Constatações da ação<input value={action.findings} onChange={e => update(index, { findings: e.target.value })} /></label>
           <label>Precisão da referência<select value={action.baselinePrecision} onChange={e => update(index, { baselinePrecision: e.target.value as Precision })}>{precisions.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>

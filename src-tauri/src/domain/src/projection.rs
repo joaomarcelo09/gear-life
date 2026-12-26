@@ -137,26 +137,9 @@ fn choose_baseline(
     let mut selected: Option<EffectiveBaseline> = None;
     for (index, candidate) in candidates.iter().enumerate() {
         for other in &candidates[..index] {
-            if purpose == BaselinePurpose::CoolantFullChange
-                && candidate.action.is_some()
-                && other.action.is_some()
-                && candidate.date == other.date
-                && candidate.km == other.km
-            {
-                continue;
-            }
             compare_baselines(candidate, other)?;
         }
         if let Some(current) = &selected {
-            if purpose == BaselinePurpose::CoolantFullChange
-                && candidate.action.is_some()
-                && current.action.is_some()
-                && candidate.date == current.date
-                && candidate.km == current.km
-            {
-                selected = Some(candidate.clone());
-                continue;
-            }
             if compare_baselines(candidate, current)? == Ordering::Greater {
                 selected = Some(candidate.clone());
             }

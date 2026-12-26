@@ -19,6 +19,91 @@ fn history(
 }
 
 #[test]
+fn coolant_full_change_ties_reject_writes_and_corrections_atomically() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let components = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap();
+    let coolant = &components
+        .iter()
+        .find(|item| item.component.component_definition_id.0 == "synthetic-uno-coolant")
+        .unwrap()
+        .component
+        .vehicle_component_id
+        .0;
+    let action = json!({"vehicleComponentId":coolant,"type":"FLUID_CHANGE"});
+    let first = json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"costCents":10,"actions":[action]});
+    repo.record_maintenance(&request(first.clone())).unwrap();
+    assert!(matches!(
+        repo.record_maintenance(&request(first.clone())),
+        Err(StorageError::InvalidAction)
+    ));
+    let mut multi = first.clone();
+    multi["serviceDate"] = json!("2024-03-01");
+    multi["kilometres"] = json!(300);
+    multi["actions"] = json!([action, action]);
+    assert!(matches!(
+        repo.record_maintenance(&request(multi)),
+        Err(StorageError::InvalidAction)
+    ));
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        1
+    );
+
+    let mut second = first.clone();
+    second["serviceDate"] = json!("2024-03-01");
+    second["kilometres"] = json!(300);
+    let recorded = repo.record_maintenance(&request(second)).unwrap();
+    let event_correction = json!({"entityType":"MAINTENANCE_EVENT","entityId":recorded.event.event_id.0,"expectedRevision":0,"replacementValues":{"serviceDate":"2024-02-01","km":200,"costCents":10,"notes":null,"evidenceReference":null},"reason":"adjust"});
+    assert!(matches!(
+        repo.correct_record(&request(event_correction)),
+        Err(StorageError::InvalidAction)
+    ));
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert!(records.audits.is_empty());
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        2
+    );
+    let latest = repo
+        .component_projection(coolant, &CivilDate::parse("2024-04-01").unwrap())
+        .unwrap()
+        .coolant_history
+        .unwrap()
+        .full_change
+        .unwrap();
+    assert_eq!(latest.date.unwrap().as_str(), "2024-03-01");
+
+    let top_up = json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":coolant,"type":"INSPECTION"}]});
+    let recorded = repo.record_maintenance(&request(top_up)).unwrap();
+    let correction = json!({"entityType":"MAINTENANCE_ACTION","entityId":recorded.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":coolant,"type":"FLUID_CHANGE","findings":null,"baselinePrecision":"UNKNOWN","ruleId":null,"ruleVersion":null},"reason":"adjust"});
+    assert!(matches!(
+        repo.correct_record(&request(correction)),
+        Err(StorageError::InvalidAction)
+    ));
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert!(records.audits.is_empty());
+    let action = records
+        .actions
+        .iter()
+        .find(|item| item.action.action_id == recorded.actions[0].action_id)
+        .unwrap();
+    assert_eq!(action.revision, 0);
+    assert_eq!(
+        action.action.r#type,
+        gear_life_domain::ActionType::Inspection
+    );
+}
+
+#[test]
 fn coolant_partial_declarations_report_only_known_elapsed_values() {
     let mut repo = Repository::open_in_memory().unwrap();
     repo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
@@ -220,6 +305,7 @@ fn structured_coolant_actions_persist_and_reject_invalid_transactions() {
         .as_object_mut()
         .unwrap()
         .remove("fluidDetails");
+    event["serviceDate"] = json!("2024-03-01");
     repository.record_maintenance(&request(event)).unwrap();
     drop(repository);
     let repository = Repository::open(&path).unwrap();
