@@ -1,0 +1,572 @@
+{
+  "schemaVersion": 1,
+  "assetId": "illustrative-uno-mille-fire-2003-v2",
+  "modelPath": "uno-2003-v2.glb",
+  "compatibleTemplates": [
+    {
+      "templateId": "synthetic-uno-mille-fire-2003",
+      "version": 2
+    }
+  ],
+  "mappings": [
+    {
+      "node": "uno_oil_filter",
+      "componentIds": [
+        "synthetic-uno-oil-filter"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.9,
+        0.9,
+        1.1
+      ]
+    },
+    {
+      "node": "uno_battery",
+      "componentIds": [
+        "synthetic-uno-battery"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.9,
+        1.2,
+        -1.1
+      ]
+    },
+    {
+      "node": "uno_air_filter_housing",
+      "componentIds": [
+        "synthetic-uno-air-filter-housing"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.5,
+        1.4,
+        1.1
+      ]
+    },
+    {
+      "node": "uno_coolant_reservoir",
+      "componentIds": [
+        "synthetic-uno-coolant-reservoir"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.5,
+        1.7,
+        -1.1
+      ]
+    },
+    {
+      "node": "uno_rim_fl",
+      "componentIds": [
+        "synthetic-uno-rim-fl"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.4,
+        0,
+        1.4
+      ]
+    },
+    {
+      "node": "uno_rim_fr",
+      "componentIds": [
+        "synthetic-uno-rim-fr"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1.0,
+        1.3,
+        -1.8
+      ]
+    },
+    {
+      "node": "uno_rim_rl",
+      "componentIds": [
+        "synthetic-uno-rim-rl"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.6,
+        0,
+        1.4
+      ]
+    },
+    {
+      "node": "uno_rim_rr",
+      "componentIds": [
+        "synthetic-uno-rim-rr"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -1.0,
+        1.3,
+        -1.8
+      ]
+    },
+    {
+      "node": "uno_tire_fl",
+      "componentIds": [
+        "synthetic-uno-tire-a"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.3,
+        0,
+        2.2
+      ]
+    },
+    {
+      "node": "uno_tire_fr",
+      "componentIds": [
+        "synthetic-uno-tire-b"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.3,
+        0,
+        -2.2
+      ]
+    },
+    {
+      "node": "uno_tire_rl",
+      "componentIds": [
+        "synthetic-uno-tire-c"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.3,
+        0,
+        2.2
+      ]
+    },
+    {
+      "node": "uno_tire_rr",
+      "componentIds": [
+        "synthetic-uno-tire-d"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -1.3,
+        2.0,
+        -2.5
+      ]
+    },
+    {
+      "node": "uno_steering_gear",
+      "componentIds": [
+        "synthetic-uno-steering-gear"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -1.2,
+        -0.9,
+        0
+      ]
+    },
+    {
+      "node": "uno_radiator",
+      "componentIds": [
+        "synthetic-uno-radiator"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        2.1,
+        0.5,
+        0
+      ]
+    },
+    {
+      "node": "uno_coolant_hoses",
+      "componentIds": [
+        "synthetic-uno-coolant-hoses"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1.1,
+        2.0,
+        0.4
+      ]
+    },
+    {
+      "node": "uno_water_pump",
+      "componentIds": [
+        "synthetic-uno-water-pump"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        0.5,
+        2.1,
+        -0.4
+      ]
+    },
+    {
+      "node": "uno_thermostat",
+      "componentIds": [
+        "synthetic-uno-thermostat"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        -0.5,
+        3.0,
+        0.2
+      ]
+    },
+    {
+      "node": "uno_cooling_fan",
+      "componentIds": [
+        "synthetic-uno-cooling-fan"
+      ],
+      "sharedReason": null,
+      "original": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "explosionOffset": [
+        1.8,
+        1.4,
+        -0.8
+      ]
+    }
+  ],
+  "unmappedComponents": [
+    "synthetic-uno-engine-oil",
+    "synthetic-uno-coolant"
+  ],
+  "provenance": {
+    "schemaVersion": 1,
+    "creator": "OpenAI Codex",
+    "origin": "Original geometry created for Gear Life at the user\u2019s request from textual description; no external models, textures, reference images or vehicle measurements.",
+    "productionMethod": "Procedurally authored in Blender using create_uno.py and exported as glTF 2.0.",
+    "rights": {
+      "kind": "OWNERSHIP_UNSPECIFIED",
+      "details": "Created for use in this project at the user\u2019s request. Ownership and further reuse terms have not been established.",
+      "attribution": "No third-party attribution applies."
+    },
+    "alterations": [
+      "OpenAI Codex added original window frames, pillars, sills and four illustrative service assemblies.",
+      "Original procedural wheel, steering and cooling assemblies created for version 2."
+    ]
+  }
+}

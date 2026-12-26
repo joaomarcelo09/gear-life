@@ -1,16 +1,16 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { Group, Vector3, type Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { availableMappings, HatchbackModel } from './HatchbackModel';
-import { resolveModel, type ModelDescriptor } from './modelRegistry';
+import { mappingsForVehicle, resolveModel, type ModelDescriptor, type TireAssignments } from './modelRegistry';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { Contracts, VehicleSummary } from './commands';
 import { assemblyVisible, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
 
 type Components = Contracts['list_components'][1]['components'];
-type Props = { vehicle: VehicleSummary; components: Components; selected: string; onSelect: (id: string) => void; reduced?: boolean };
+type Props = { vehicle: VehicleSummary; components: Components; selected: string; selectionVersion?: number; onSelect: (id: string) => void; reduced?: boolean; tireAssignments?: TireAssignments };
 
 class ViewportBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -60,16 +60,17 @@ function Body({ visible, reduced }: { visible: boolean; reduced: boolean }) {
   </group>;
 }
 
-function Scene({ vehicleId, components, selected, mode, reduced, onSelect, resetKey, keyboard, model, descriptor }: { vehicleId: string; descriptor: ModelDescriptor; components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number }; model: Object3D | null }) {
+function Scene({ vehicleId, components, selected, mode, reduced, onSelect, resetKey, keyboard, model, descriptor, tireAssignments }: { tireAssignments?: TireAssignments; vehicleId: string; descriptor: ModelDescriptor; components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number }; model: Object3D | null }) {
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
   const activeMode = mode;
+  const mappings = useMemo(() => descriptor.model ? mappingsForVehicle(descriptor.model.manifest.mappings, tireAssignments) : [], [descriptor, tireAssignments]);
   const { camera } = useThree();
   const controls = useRef<OrbitControlsImpl>(null);
   useEffect(() => { if (!model && controls.current) resetCamera(camera, controls.current); }, [camera, model, resetKey]);
   useEffect(() => { if (controls.current && keyboard.key) moveCamera(camera, controls.current, keyboard.key); }, [camera, keyboard]);
   return <>
     <ambientLight intensity={1.1} /><directionalLight position={[4, 7, 5]} intensity={2.5} />
-    {model ? <HatchbackModel resetKey={resetKey} descriptor={{ mappings: descriptor.model!.manifest.mappings, contextNodes: descriptor.model!.contextNodes }} scene={model} selected={selectedDefinition} mode={activeMode} reduced={reduced} controls={controls} onSelect={id => { const entries = components.filter(item => item.definition.componentDefinitionId === id && item.component.vehicleId === vehicleId); if (entries.length === 1) onSelect(entries[0].component.vehicleComponentId); }} /> : <>
+    {model ? <HatchbackModel resetKey={resetKey} descriptor={{ mappings, contextNodes: descriptor.model!.contextNodes }} scene={model} selected={selectedDefinition} mode={activeMode} reduced={reduced} controls={controls} onSelect={id => { const entries = components.filter(item => item.definition.componentDefinitionId === id && item.component.vehicleId === vehicleId); if (entries.length === 1) onSelect(entries[0].component.vehicleComponentId); }} /> : <>
     <Body visible={activeMode !== 'isolated'} reduced={reduced} />
     {(descriptor.assemblies ?? []).map(assembly => {
       const entries = components.filter(item => item.definition.componentDefinitionId === assembly.id && item.component.vehicleId === vehicleId);
@@ -88,9 +89,10 @@ export function VehicleViewport(props: Props) {
   return <VehicleViewportContent key={key} {...props} />;
 }
 
-function VehicleViewportContent({ vehicle, components, selected, onSelect, reduced: preference }: Props) {
+function VehicleViewportContent({ vehicle, components, selected, selectionVersion = 0, onSelect, reduced: preference, tireAssignments }: Props) {
   const [mode, setMode] = useState<SceneMode>('normal');
   const [resetKey, setResetKey] = useState(0);
+  const [clearedSelection, setClearedSelection] = useState<{ selected: string; version: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const [keyboard, setKeyboard] = useState({ key: '', sequence: 0 });
   const [systemReduced, setReduced] = useState(false);
@@ -127,12 +129,13 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
   }, [canvas]);
   const isMapped = (id: string | undefined) => {
     if (!descriptor || !id) return false;
-    if (model) return availableMappings(model, descriptor.model!.manifest.mappings).some(mapping => mapping.componentIds.includes(id));
+    if (model) return availableMappings(model, mappingsForVehicle(descriptor.model!.manifest.mappings, tireAssignments)).some(mapping => mapping.componentIds.includes(id));
     if (descriptor.model && !modelFailed) return false;
     return descriptor.assemblies?.some(assembly => assembly.id === id) ?? false;
   };
   const unmapped = components.filter(entry => !isMapped(entry.definition.componentDefinitionId));
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
+  const visualSelected = clearedSelection?.selected === selected && clearedSelection.version === selectionVersion ? '' : selected;
   const activeMode = mode === 'isolated' && !isMapped(selectedDefinition) ? 'normal' : mode;
   useLayoutEffect(() => { if (mode !== activeMode) setMode(activeMode); }, [mode, activeMode]);
   return <div className="workspace-viewport" role="region" aria-label="Visualização do veículo">
@@ -146,13 +149,13 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
           setKeyboard(value => ({ key: event.key, sequence: value.sequence + 1 }));
         }
       }}>
-        <ViewportBoundary onError={() => setFailed(true)}><Canvas frameloop="demand" camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Prévia 3D opcional. Use a lista para navegar pelos componentes com o teclado.</p>}><Scene vehicleId={vehicle.vehicle.vehicleId} components={components} selected={selected} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} descriptor={descriptor!} mode={activeMode} /></Canvas></ViewportBoundary>
+        <ViewportBoundary onError={() => setFailed(true)}><Canvas frameloop="demand" camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Prévia 3D opcional. Use a lista para navegar pelos componentes com o teclado.</p>}><Scene vehicleId={vehicle.vehicle.vehicleId} components={components} selected={visualSelected} reduced={reduced} onSelect={id => { if (id === selected) setClearedSelection(null); onSelect(id); }} resetKey={resetKey} keyboard={keyboard} model={model} descriptor={descriptor!} tireAssignments={tireAssignments} mode={activeMode} /></Canvas></ViewportBoundary>
       </div>
       <div className="viewport-controls" aria-label="Controles da visualização">
         <button type="button" aria-pressed={activeMode === 'normal'} onClick={() => setMode('normal')}>Normal</button>
         <button type="button" aria-pressed={activeMode === 'exploded'} onClick={() => setMode('exploded')}>Explodido</button>
-        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!isMapped(selectedDefinition)} onClick={() => setMode('isolated')}>Isolar selecionado</button>
-        <button type="button" onClick={() => { setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
+        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!isMapped(selectedDefinition)} onClick={() => { setClearedSelection(null); setMode('isolated'); }}>Isolar selecionado</button>
+        <button type="button" onClick={() => { setClearedSelection({ selected, version: selectionVersion }); setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
       </div>
       {modelDescriptor && <p>Use Explodido para revelar e selecionar peças que ficam ocultas pela carroceria.</p>}
       <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>
