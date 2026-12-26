@@ -379,3 +379,15 @@ fn bundled_hatchback_matches_its_demo_catalog() {
     broken.mappings[0].node = "missing".into();
     assert!(broken.validate(&catalog, &bundle).is_err());
 }
+
+#[test]
+fn independent_fixture_manifest_matches_model_contract() {
+    let manifest = ModelManifest::parse(include_str!(
+        "../../../../tests/fixtures/independent.manifest.json"
+    ))
+    .unwrap();
+    assert_eq!(manifest.model_path, "independent.glb");
+    assert_eq!(manifest.mappings[0].original.position, [-1.0, 0.0, 0.0]);
+    assert_eq!(manifest.mappings[1].original.position, [1.0, 0.0, 0.0]);
+    assert_eq!(manifest.mappings[2].original.position, [0.0, 0.0, 1.0]);
+}

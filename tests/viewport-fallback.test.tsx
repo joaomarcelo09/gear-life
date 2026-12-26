@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 test('WebGL failure retains selection through the component list', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 4 } } as VehicleSummary;
+  const vehicle = { vehicle: { templateId: 'synthetic-fictional-template', templateVersion: 4 }, template: { templateId: 'synthetic-fictional-template', version: 4, assetId: null } } as VehicleSummary;
   const components = [{ component: { vehicleComponentId: 'v-unmapped' }, definition: { componentDefinitionId: 'synthetic-unmapped', displayName: 'Item', position: 'Interior' } }] as Contracts['list_components'][1]['components'];
   const select = vi.fn();
   render(<VehicleViewport vehicle={vehicle} components={components} selected="" onSelect={select} />);
@@ -24,7 +24,7 @@ test('WebGL failure leaves component details and maintenance entry available', a
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const { ComponentWorkspace } = await import('../src/ComponentWorkspace');
   const { commands } = await import('../src/commands');
-  const vehicle = { vehicle: { vehicleId: 'v1', nickname: 'Demo', templateId: 'synthetic-fictional-template', templateVersion: 4, usageProfile: 'NORMAL' }, componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } } as VehicleSummary;
+  const vehicle = { vehicle: { vehicleId: 'v1', nickname: 'Demo', templateId: 'synthetic-fictional-template', templateVersion: 4, usageProfile: 'NORMAL' }, template: { templateId: 'synthetic-fictional-template', version: 4, assetId: null }, componentCounts: { total: 1, tracked: 0, due: 0, unknown: 1 } } as VehicleSummary;
   const components = [{ component: { vehicleComponentId: 'wheel', vehicleId: 'v1', componentDefinitionId: 'synthetic-wheel-fl', templateVersion: 4 }, definition: { componentDefinitionId: 'synthetic-wheel-fl', templateId: 'synthetic-fictional-template', templateVersion: 4, parentId: null, system: 'Rodas', displayName: 'Roda', position: 'Dianteira esquerda', meshIds: [], applicability: 'Fictício' } }];
   vi.spyOn(commands, 'listComponents').mockResolvedValue({ components });
   vi.spyOn(commands, 'getVehicleProjections').mockResolvedValue({ projections: [], counts: vehicle.componentCounts });
