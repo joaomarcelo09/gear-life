@@ -117,7 +117,7 @@ fn audit_values(kind: &str, data: &Value) -> Value {
         }
         "USER_REFERENCE" => json!({"lifespanKm":data["lifespanKm"]}),
         _ => {
-            json!({"vehicleComponentId":data["vehicleComponentId"],"type":data["type"],"findings":data["findings"],"measurement":data["measurement"],"baselinePrecision":data["baselinePrecision"],"ruleId":data["ruleId"],"ruleVersion":data["ruleVersion"]})
+            json!({"vehicleComponentId":data["vehicleComponentId"],"type":data["type"],"findings":data["findings"],"measurement":data["measurement"],"baselinePrecision":data["baselinePrecision"],"ruleId":data["ruleId"],"ruleVersion":data["ruleVersion"],"fluidDetails":data["fluidDetails"]})
         }
     }
 }
@@ -132,6 +132,9 @@ fn resolve_rule(
         params![value.vehicle_component_id.0, vehicle], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
     let (snapshot, definition, profile) = component.ok_or(StorageError::InvalidAction)?;
+    if value.fluid_details.is_some() && definition != "synthetic-uno-coolant" {
+        return Err(StorageError::InvalidAction);
+    }
     let data: Option<String> = connection.query_row(
         "SELECT data FROM catalog_rules WHERE snapshot_id=?1 AND component_id=?2 AND json_extract(data, '$.usageProfile')=?3",
         params![snapshot, definition, profile], |row| row.get(0),
@@ -177,6 +180,27 @@ fn update_action(
     replacement: &mut Value,
     revision: u64,
 ) -> Result<(), StorageError> {
+    let mut effective = value.clone();
+    effective.fluid_details =
+        serde_json::from_value(data.get("fluidDetails").cloned().unwrap_or(Value::Null))
+            .map_err(|_| StorageError::InvalidAction)?;
+    let input = gear_life_domain::MaintenanceActionInput {
+        vehicle_component_id: effective.vehicle_component_id.clone(),
+        r#type: effective.r#type,
+        findings: effective.findings.clone(),
+        measurement: None,
+        fluid_details: effective.fluid_details.as_deref().cloned(),
+        baseline_precision: Some(effective.baseline_precision),
+        rule_id: effective.rule_id.clone(),
+        rule_version: effective.rule_version,
+    };
+    input
+        .validate_fluid()
+        .map_err(|_| StorageError::InvalidAction)?;
+    let (snapshot, rule) = resolve_rule(connection, vehicle, &effective)?;
+    if effective.fluid_details.is_some() {
+        replacement["fluidDetails"] = data["fluidDetails"].clone();
+    }
     let measurement: Option<gear_life_domain::Measurement> =
         serde_json::from_value(data["measurement"].clone())
             .map_err(|_| StorageError::InvalidAction)?;
@@ -185,7 +209,6 @@ fn update_action(
             .validate(value.r#type)
             .map_err(|_| StorageError::InvalidAction)?;
     }
-    let (snapshot, rule) = resolve_rule(connection, vehicle, value)?;
     replacement["measurement"] = data["measurement"].clone();
     replacement["ruleId"] = json!(rule.as_ref().map(|rule| &rule.rule_id));
     replacement["ruleVersion"] = json!(rule.as_ref().map(|rule| rule.version));
@@ -263,6 +286,16 @@ impl Repository {
                 let baseline: gear_life_domain::BaselineDeclaration =
                     serde_json::from_value(prior.clone())
                         .map_err(|_| StorageError::InvalidAction)?;
+                if baseline.purpose == gear_life_domain::BaselinePurpose::CoolantFullChange {
+                    let definition: String = tx.query_row(
+                        "SELECT definition_id FROM vehicle_components WHERE id=?1",
+                        [&baseline.vehicle_component_id.0],
+                        |row| row.get(0),
+                    )?;
+                    if definition != "synthetic-uno-coolant" {
+                        return Err(StorageError::InvalidAction);
+                    }
+                }
                 baseline
                     .validate()
                     .map_err(|_| StorageError::InvalidAction)?;

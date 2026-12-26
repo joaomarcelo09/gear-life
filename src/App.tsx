@@ -5,8 +5,9 @@ import { errorMessage } from './errors';
 import { Projections, formatProfile } from './Projections';
 import { ComponentWorkspace } from './ComponentWorkspace';
 import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
-import { CorrectionEditor, CorrectionHistory, componentLabel, labels, type Editor } from './CorrectionDetails';
-import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
+import { fluidDetails, fluidDraft, fluidError } from './FluidFields';
+import { CorrectionEditor, CorrectionHistory, FluidDisplay, componentLabel, labels, type Editor } from './CorrectionDetails';
+import { commands, type ActionType, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
 
 function identity(template: VehicleTemplate, demo = false) {
   if (demo) return `${template.make} ${template.model} · modelo ilustrativo fictício`;
@@ -155,17 +156,25 @@ export default function App() {
   }
 
   function editRecord(entityType: EntityType, entityId: string, expectedRevision: number, values: Record<string, string | number | null>) {
-    if (editing && !discardDrafts(correctionDirty)) return;
+    if (editing && !discardDrafts(correctionDirty)) return false;
     setEditing({ entityType, entityId, expectedRevision, values: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value === null ? '' : String(value)])) });
     setReason('');
     setMessage('');
     requestAnimationFrame(() => correctionForm.current?.querySelector<HTMLElement>('input, select')?.focus());
+    return true;
   }
 
   async function correct(event: FormEvent) {
     event.preventDefault();
     if (!editing || currentVehicle.current !== readingVehicle || !records) return;
-    const values: Record<string, string | number | null> = { ...editing.values };
+    const values: Record<string, unknown> = { ...editing.values };
+    if (editing.fluidDraft && ['FLUID_CHANGE', 'FLUID_TOP_UP', 'FLUID_EXISTING_FILL'].includes(editing.values.type ?? '') && components.some(item => item.component.vehicleComponentId === editing.values.vehicleComponentId && item.definition.componentDefinitionId === 'synthetic-uno-coolant')) {
+      const issue = fluidError(editing.fluidDraft);
+      if (issue) { setMessage(issue); return; }
+      const readyToUse = editing.fluidDraft.contents === 'COOLANT_PRODUCT' && editing.fluidDraft.productForm === 'READY_TO_USE';
+      const waterDetails = readyToUse ? editing.fluidDraft.waterDetails || null : editing.fluidDraft.waterDetails.trim() || null;
+      values.fluidDetails = { ...fluidDetails(editing.values.type as ActionType, editing.fluidDraft), waterDetails };
+    }
     for (const key of ['km', 'costCents', 'ruleVersion']) {
       if (key in values) {
         const value = String(values[key]).trim();
@@ -404,7 +413,7 @@ export default function App() {
           <HistoryFilters key={readingVehicle} history={history} components={components}>{filtered => <ul>{filtered.map(({event, actions}) => <li key={event.eventId}>{event.serviceDate} · {event.km} km · custo {event.costCents === null ? 'não informado' : formatCost(event.costCents)}
             {event.notes && <p>Observações: {event.notes}</p>}{event.evidenceReference && <p>Comprovante: {event.evidenceReference}</p>}
             <button type="button" disabled={busy} onClick={() => editRecord('MAINTENANCE_EVENT', event.eventId, event.revision, { serviceDate: event.serviceDate, km: event.km, costCents: event.costCents, notes: event.notes, evidenceReference: event.evidenceReference })}>Corrigir manutenção</button>
-            <ul>{records.actions.filter(item => actions.some(action => action.actionId === item.action.actionId)).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {componentLabel(components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition)} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>} <MeasurementDetails measurement={action.measurement} /> <button type="button" disabled={busy} onClick={() => editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: null, ruleVersion: null, ...Object.fromEntries(Object.entries(measurementDraft(action.measurement)).map(([key, value]) => [`measurement_${key}`, value])) })}>Corrigir ação</button></li>)}</ul>
+            <ul>{records.actions.filter(item => actions.some(action => action.actionId === item.action.actionId)).map(({ action, revision }) => <li key={action.actionId}>{labels[action.type]} · {componentLabel(components.find(item => item.component.vehicleComponentId === action.vehicleComponentId)?.definition)} · Precisão: {labels[action.baselinePrecision]} {action.findings && <span>· Constatações: {action.findings}</span>}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />} <button type="button" disabled={busy} onClick={() => { if (!editRecord('MAINTENANCE_ACTION', action.actionId, revision, { vehicleComponentId: action.vehicleComponentId, type: action.type, findings: action.findings, baselinePrecision: action.baselinePrecision, ruleId: action.ruleId, ruleVersion: action.ruleVersion, ...Object.fromEntries(Object.entries(measurementDraft(action.measurement)).map(([key, value]) => [`measurement_${key}`, value])) })) return; if (action.fluidDetails) setEditing(current => current && ({ ...current, fluid: action.fluidDetails!, fluidDraft: fluidDraft(action.fluidDetails!) })); }}>Corrigir ação</button></li>)}</ul>
           </li>)}</ul>}</HistoryFilters>
           {editing && message && <p ref={correctionError} tabIndex={-1} role="alert">{message}</p>}
           {editing && <div ref={correctionForm} onChangeCapture={() => { correctionDirty.current = true; }}><CorrectionEditor editing={editing} setEditing={value => { if (!value) correctionDirty.current = false; setEditing(value); }} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} /></div>}

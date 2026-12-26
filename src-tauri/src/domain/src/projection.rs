@@ -30,6 +30,14 @@ pub struct EffectiveBaseline {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CoolantHistory {
+    pub full_change: Option<EffectiveBaseline>,
+    pub elapsed_days: Option<i64>,
+    pub elapsed_km: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MaintenanceProjection {
     pub projection: Projection,
     pub schedule_baseline: Option<EffectiveBaseline>,
@@ -342,6 +350,33 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
         }
     };
     let supported = rule.is_some_and(|r| supported_evidence(input, r));
+    let coolant_history = if input.definition.component_definition_id.0 == "synthetic-uno-coolant" {
+        let full_change = choose_baseline(
+            input,
+            BaselinePurpose::CoolantFullChange,
+            &[ActionType::FluidChange],
+        )?;
+        let elapsed_days = full_change
+            .as_ref()
+            .and_then(|base| base.date.as_ref())
+            .map(|start| {
+                date(&input.as_of_date)
+                    .signed_duration_since(date(start))
+                    .num_days()
+            });
+        let elapsed_km = full_change
+            .as_ref()
+            .and_then(|base| base.km)
+            .zip(input.latest_reading.as_ref())
+            .and_then(|(base, reading)| reading.km.get().checked_sub(base.get()));
+        Some(CoolantHistory {
+            full_change,
+            elapsed_days,
+            elapsed_km,
+        })
+    } else {
+        None
+    };
     if matches!(
         strategy,
         Strategy::OfficialInterval | Strategy::TheoreticalLifespan
@@ -514,6 +549,7 @@ pub fn project_maintenance(input: &ProjectionInput) -> DomainResult<MaintenanceP
         days_remaining,
         due_date,
         partial_coverage: partial,
+        coolant_history,
     };
     Ok(MaintenanceProjection {
         projection,

@@ -1,7 +1,7 @@
 import { compatibleMeasurements, MeasurementDetails } from './Measurement';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { commands, type Contracts, type VehicleSummary } from './commands';
-import { componentLabel, labels, positionLabel } from './CorrectionDetails';
+import { FluidDisplay, componentLabel, labels, positionLabel } from './CorrectionDetails';
 import { MaintenanceEntry, formatCost } from './Maintenance';
 import { ProjectionDetails, formatProfile } from './Projections';
 import { VehicleViewport } from './VehicleViewport';
@@ -137,7 +137,7 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
             const previous = measurements[index - 1];
             return <li key={action.actionId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km <MeasurementDetails measurement={action.measurement} />{previous && compatibleMeasurements(previous.action.measurement, action.measurement) && <span>Comparável à medição anterior informada</span>}</li>;
           })}</ul>
-          <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}<MeasurementDetails measurement={action.measurement} /></li>)}</ul></li>)}</ul>}
+          <h4>Histórico do componente</h4>{history.length === 0 ? <p>Nenhuma manutenção registrada.</p> : <ul>{history.map(({ event, actions }) => <li key={event.eventId}>{event.serviceDate} · {event.km.toLocaleString('pt-BR')} km · {event.costCents === null ? 'Custo não informado' : formatCost(event.costCents)}<ul>{actions.filter(action => action.vehicleComponentId === selected).map(action => <li key={action.actionId}>{labels[action.type]}{action.findings && ` · ${action.findings}`}<MeasurementDetails measurement={action.measurement} />{action.fluidDetails && <FluidDisplay details={action.fluidDetails} />}</li>)}</ul></li>)}</ul>}
           </>}
         </>}
       </section>

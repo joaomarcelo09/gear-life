@@ -19,6 +19,330 @@ fn history(
 }
 
 #[test]
+fn coolant_full_change_ties_reject_writes_and_corrections_atomically() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let components = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap();
+    let coolant = &components
+        .iter()
+        .find(|item| item.component.component_definition_id.0 == "synthetic-uno-coolant")
+        .unwrap()
+        .component
+        .vehicle_component_id
+        .0;
+    let action = json!({"vehicleComponentId":coolant,"type":"FLUID_CHANGE"});
+    let first = json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"costCents":10,"actions":[action]});
+    repo.record_maintenance(&request(first.clone())).unwrap();
+    assert!(matches!(
+        repo.record_maintenance(&request(first.clone())),
+        Err(StorageError::InvalidAction)
+    ));
+    let mut multi = first.clone();
+    multi["serviceDate"] = json!("2024-03-01");
+    multi["kilometres"] = json!(300);
+    multi["actions"] = json!([action, action]);
+    assert!(matches!(
+        repo.record_maintenance(&request(multi)),
+        Err(StorageError::InvalidAction)
+    ));
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        1
+    );
+
+    let mut second = first.clone();
+    second["serviceDate"] = json!("2024-03-01");
+    second["kilometres"] = json!(300);
+    let recorded = repo.record_maintenance(&request(second)).unwrap();
+    let event_correction = json!({"entityType":"MAINTENANCE_EVENT","entityId":recorded.event.event_id.0,"expectedRevision":0,"replacementValues":{"serviceDate":"2024-02-01","km":200,"costCents":10,"notes":null,"evidenceReference":null},"reason":"adjust"});
+    assert!(matches!(
+        repo.correct_record(&request(event_correction)),
+        Err(StorageError::InvalidAction)
+    ));
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert!(records.audits.is_empty());
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        2
+    );
+    let latest = repo
+        .component_projection(coolant, &CivilDate::parse("2024-04-01").unwrap())
+        .unwrap()
+        .coolant_history
+        .unwrap()
+        .full_change
+        .unwrap();
+    assert_eq!(latest.date.unwrap().as_str(), "2024-03-01");
+
+    let top_up = json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":coolant,"type":"INSPECTION"}]});
+    let recorded = repo.record_maintenance(&request(top_up)).unwrap();
+    let correction = json!({"entityType":"MAINTENANCE_ACTION","entityId":recorded.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":coolant,"type":"FLUID_CHANGE","findings":null,"baselinePrecision":"UNKNOWN","ruleId":null,"ruleVersion":null},"reason":"adjust"});
+    assert!(matches!(
+        repo.correct_record(&request(correction)),
+        Err(StorageError::InvalidAction)
+    ));
+    let records = repo.correction_records(&vehicle).unwrap();
+    assert!(records.audits.is_empty());
+    let action = records
+        .actions
+        .iter()
+        .find(|item| item.action.action_id == recorded.actions[0].action_id)
+        .unwrap();
+    assert_eq!(action.revision, 0);
+    assert_eq!(
+        action.action.r#type,
+        gear_life_domain::ActionType::Inspection
+    );
+}
+
+#[test]
+fn coolant_partial_declarations_report_only_known_elapsed_values() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    for (baseline, days, km) in [
+        (json!({"date":"2024-01-01","km":null}), Some(60), None),
+        (json!({"date":null,"km":40}), None, Some(60)),
+    ] {
+        let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+        let components = repo
+            .list_components(&request(json!({"vehicleId":vehicle})))
+            .unwrap();
+        let coolant = &components
+            .iter()
+            .find(|item| item.component.component_definition_id.0 == "synthetic-uno-coolant")
+            .unwrap()
+            .component
+            .vehicle_component_id
+            .0;
+        let mut declaration = json!({"vehicleComponentId":coolant,"purpose":"COOLANT_FULL_CHANGE","precision":"APPROXIMATE"});
+        declaration["date"] = baseline["date"].clone();
+        declaration["km"] = baseline["km"].clone();
+        repo.declare_baseline(&request(declaration)).unwrap();
+        let history = repo
+            .component_projection(coolant, &CivilDate::parse("2024-03-01").unwrap())
+            .unwrap()
+            .coolant_history
+            .unwrap();
+        assert_eq!(history.elapsed_days, days);
+        assert_eq!(history.elapsed_km, km);
+        assert_eq!(
+            history.full_change.unwrap().precision,
+            gear_life_domain::BaselinePrecision::Approximate
+        );
+    }
+}
+
+#[test]
+fn structured_coolant_actions_persist_and_reject_invalid_transactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fluid.sqlite3");
+    let mut repository = Repository::open(&path).unwrap();
+    repository
+        .import_catalog(include_str!("../../../fixtures/demo-v6.json"))
+        .unwrap();
+    let create = json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"});
+    let vehicle = repository
+        .create_vehicle(&request(create.clone()), true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    let other = repository
+        .create_vehicle(&request(create), true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    let components = repository
+        .list_components(&request::<ListComponentsRequest>(
+            json!({"vehicleId":vehicle}),
+        ))
+        .unwrap();
+    let component = |id: &str| {
+        components
+            .iter()
+            .find(|item| item.component.component_definition_id.0 == id)
+            .unwrap()
+            .component
+            .vehicle_component_id
+            .0
+            .clone()
+    };
+    let coolant = component("synthetic-uno-coolant");
+    let reservoir = component("synthetic-uno-coolant-reservoir");
+    let foreign = repository
+        .list_components(&request::<ListComponentsRequest>(
+            json!({"vehicleId":other}),
+        ))
+        .unwrap()
+        .into_iter()
+        .find(|item| item.component.component_definition_id.0 == "synthetic-uno-coolant")
+        .unwrap()
+        .component
+        .vehicle_component_id
+        .0;
+    let details = json!({"operation":"FULL_CHANGE","contents":"COOLANT_WATER_MIXTURE","product":"Example","productForm":"CONCENTRATE","concentrationPercent":40.0,"concentrationBasis":"RESULTING_FILL","waterType":"DEMINERALIZED","waterDetails":"Original diluent","amount":null,"amountUnit":null,"observations":"reported","evidenceReference":"receipt","source":null,"confidence":null});
+    let mut event = json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"costCents":100,"actions":[{"vehicleComponentId":coolant,"type":"FLUID_CHANGE","fluidDetails":details}]});
+    let recorded = repository
+        .record_maintenance(&request(event.clone()))
+        .unwrap();
+    let mut correction = json!({"entityType":"MAINTENANCE_ACTION","entityId":recorded.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":coolant,"type":"FLUID_CHANGE","findings":"updated","baselinePrecision":"UNKNOWN","ruleId":null,"ruleVersion":null,"fluidDetails":details},"reason":"correct product"});
+    correction["replacementValues"]["fluidDetails"]["product"] = json!("Corrected");
+    correction["replacementValues"]["fluidDetails"]["contents"] = json!("COOLANT_PRODUCT");
+    correction["replacementValues"]["fluidDetails"]["productForm"] = json!("READY_TO_USE");
+    correction["replacementValues"]["fluidDetails"]["waterType"] = json!("NOT_APPLICABLE");
+    correction["replacementValues"]["fluidDetails"]["waterDetails"] = json!(null);
+    let mut invalid = correction.clone();
+    invalid["replacementValues"]["vehicleComponentId"] = json!(foreign);
+    assert!(matches!(
+        repository.correct_record(&request(invalid)),
+        Err(StorageError::InvalidAction)
+    ));
+    let mut invalid = correction.clone();
+    invalid["replacementValues"]["fluidDetails"]["concentrationPercent"] = json!(101);
+    assert!(matches!(
+        repository.correct_record(&request(invalid)),
+        Err(StorageError::InvalidAction)
+    ));
+    assert!(repository
+        .correction_records(&vehicle)
+        .unwrap()
+        .audits
+        .is_empty());
+    repository
+        .correct_record(&request(correction.clone()))
+        .unwrap();
+    assert!(matches!(
+        repository.correct_record(&request(correction.clone())),
+        Err(StorageError::RevisionConflict)
+    ));
+    let audit = repository
+        .correction_records(&vehicle)
+        .unwrap()
+        .audits
+        .remove(0);
+    assert_eq!(
+        audit.prior_values["fluidDetails"]["product"],
+        json!("Example")
+    );
+    assert_eq!(
+        audit.new_values["fluidDetails"]["product"],
+        json!("Corrected")
+    );
+    assert_eq!(audit.prior_values["fluidDetails"], details);
+    assert_eq!(
+        audit.new_values["fluidDetails"]["waterDetails"],
+        json!(null)
+    );
+    assert_eq!(
+        audit.new_values["fluidDetails"]["waterType"],
+        json!("NOT_APPLICABLE")
+    );
+    correction["expectedRevision"] = json!(1);
+    correction["replacementValues"]
+        .as_object_mut()
+        .unwrap()
+        .remove("fluidDetails");
+    let legacy: gear_life_domain::CorrectRecordRequest = request(correction.clone());
+    assert!(serde_json::to_value(legacy).unwrap()["replacementValues"]
+        .get("fluidDetails")
+        .is_none());
+    repository.correct_record(&request(correction)).unwrap();
+    assert_eq!(
+        serde_json::to_value(&recorded.actions[0]).unwrap()["fluidDetails"],
+        details
+    );
+    let mut top_up = event.clone();
+    top_up["actions"][0]["type"] = json!("FLUID_TOP_UP");
+    top_up["actions"][0]["fluidDetails"] = json!({"operation":"TOP_UP","contents":"WATER_ONLY","product":null,"productForm":"NOT_APPLICABLE","concentrationPercent":null,"concentrationBasis":null,"waterType":"TAP","waterDetails":null,"amount":1.0,"amountUnit":"L","observations":null,"evidenceReference":null,"source":null,"confidence":null});
+    repository
+        .record_maintenance(&request(top_up.clone()))
+        .unwrap();
+    let projected = repository
+        .component_projection(&coolant, &CivilDate::parse("2024-03-01").unwrap())
+        .unwrap();
+    let factual = projected.coolant_history.unwrap();
+    assert_eq!(factual.elapsed_days, Some(29));
+    assert_eq!(factual.elapsed_km, Some(0));
+    assert_eq!(
+        factual.full_change.unwrap().action.unwrap().action.r#type,
+        gear_life_domain::ActionType::FluidChange
+    );
+    let mut existing = top_up.clone();
+    existing["actions"][0]["type"] = json!("FLUID_EXISTING_FILL");
+    existing["actions"][0]["fluidDetails"]["operation"] = json!("EXISTING_FILL");
+    existing["actions"][0]["fluidDetails"]["contents"] = json!("UNKNOWN");
+    existing["actions"][0]["fluidDetails"]["waterType"] = json!("UNKNOWN");
+    repository.record_maintenance(&request(existing)).unwrap();
+    let original_count = history(&repository, json!({"vehicleId":vehicle}))
+        .totals
+        .event_count;
+    let mut bad = top_up.clone();
+    bad["actions"] = json!([event["actions"][0].clone(), top_up["actions"][0].clone()]);
+    for target in [&reservoir, &foreign] {
+        bad["actions"][1]["vehicleComponentId"] = json!(target);
+        assert!(matches!(
+            repository.record_maintenance(&request(bad.clone())),
+            Err(StorageError::InvalidAction)
+        ));
+    }
+    bad["actions"][1]["vehicleComponentId"] = json!(coolant);
+    bad["actions"][1]["fluidDetails"]["operation"] = json!("FULL_CHANGE");
+    assert!(matches!(
+        repository.record_maintenance(&request(bad.clone())),
+        Err(StorageError::InvalidAction)
+    ));
+    bad["actions"][1]["fluidDetails"] = details.clone();
+    bad["actions"][1]["type"] = json!("FLUID_CHANGE");
+    bad["actions"][1]["fluidDetails"]["concentrationPercent"] = json!(101);
+    assert!(matches!(
+        repository.record_maintenance(&request(bad)),
+        Err(StorageError::InvalidAction)
+    ));
+    assert_eq!(
+        history(&repository, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        original_count
+    );
+    event["actions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("fluidDetails");
+    event["serviceDate"] = json!("2024-03-01");
+    repository.record_maintenance(&request(event)).unwrap();
+    drop(repository);
+    let repository = Repository::open(&path).unwrap();
+    let entries = history(&repository, json!({"vehicleId":vehicle})).entries;
+    assert!(entries
+        .iter()
+        .flat_map(|entry| &entry.actions)
+        .any(|action| action.fluid_details.is_none()));
+    assert!(entries
+        .iter()
+        .flat_map(|entry| &entry.actions)
+        .any(
+            |action| serde_json::to_value(&action.fluid_details).unwrap()["product"] == "Corrected"
+        ));
+    assert!(entries
+        .iter()
+        .flat_map(|entry| &entry.actions)
+        .any(
+            |action| serde_json::to_value(&action.fluid_details).unwrap()
+                == top_up["actions"][0]["fluidDetails"]
+        ));
+}
+
+#[test]
 fn maintenance_is_atomic_filtered_and_persistent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.sqlite3");

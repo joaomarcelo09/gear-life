@@ -305,6 +305,16 @@ impl Repository {
             .optional()?
             .ok_or(StorageError::NotFound)?;
         let prior = projection_conflicts(&tx, &vehicle)?;
+        if request.purpose == BaselinePurpose::CoolantFullChange {
+            let definition: String = tx.query_row(
+                "SELECT definition_id FROM vehicle_components WHERE id=?1",
+                [&request.vehicle_component_id.0],
+                |row| row.get(0),
+            )?;
+            if definition != "synthetic-uno-coolant" {
+                return Err(StorageError::InvalidAction);
+            }
+        }
         let baseline: BaselineDeclaration = parse(
             json!({"baselineId":id(&tx)?,"vehicleComponentId":request.vehicle_component_id,"purpose":request.purpose,"date":request.date,"km":request.km,"precision":request.precision,"origin":"USER_DECLARATION","createdAt":timestamp(&tx)?,"revision":0}),
         )?;
