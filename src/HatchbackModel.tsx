@@ -92,7 +92,7 @@ export function HatchbackModel({ scene, selected, mode, reduced, onSelect, contr
     const vertical = camera.fov * Math.PI / 180;
     const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * camera.aspect);
     const distance = sphere.radius / Math.sin(Math.min(vertical, horizontal) / 2) * 1.18;
-    const direction = camera.position.clone().sub(controls.current.target).normalize();
+    const direction = reset ? new Vector3(5, 3.5, 5).normalize() : camera.position.clone().sub(controls.current.target).normalize();
     camera.position.copy(sphere.center).addScaledVector(direction, Math.max(distance, 0.45));
     controls.current.target.copy(sphere.center);
     controls.current.update();
