@@ -32,14 +32,16 @@ pub(super) fn reject_rotation_service_tie(
     vehicle: &str,
     date: &str,
     km: u64,
+    component: &str,
     rotation: bool,
 ) -> Result<(), StorageError> {
     let sql = if rotation {
-        "SELECT EXISTS(SELECT 1 FROM maintenance_events WHERE vehicle_id=?1 AND service_date=?2 AND km=?3)"
+        "SELECT EXISTS(SELECT 1 FROM maintenance_events e JOIN maintenance_actions a ON a.event_id=e.id WHERE e.vehicle_id=?1 AND e.service_date=?2 AND e.km=?3 AND a.component_id=?4)"
     } else {
-        "SELECT EXISTS(SELECT 1 FROM tire_rotations WHERE vehicle_id=?1 AND rotation_date=?2 AND km=?3)"
+        "SELECT EXISTS(SELECT 1 FROM tire_rotations t JOIN tire_rotation_positions p ON p.rotation_id=t.id WHERE t.vehicle_id=?1 AND t.rotation_date=?2 AND t.km=?3 AND p.before_component_id=?4 AND p.before_component_id<>p.after_component_id)"
     };
-    let conflict: bool = connection.query_row(sql, params![vehicle, date, km], |row| row.get(0))?;
+    let conflict: bool =
+        connection.query_row(sql, params![vehicle, date, km, component], |row| row.get(0))?;
     if conflict {
         return Err(StorageError::ChronologyConflict);
     }
@@ -85,13 +87,16 @@ impl Repository {
             request.service_date.as_str(),
             request.kilometres.get(),
         )?;
-        reject_rotation_service_tie(
-            &transaction,
-            &request.vehicle_id.0,
-            request.service_date.as_str(),
-            request.kilometres.get(),
-            false,
-        )?;
+        for action in &request.actions {
+            reject_rotation_service_tie(
+                &transaction,
+                &request.vehicle_id.0,
+                request.service_date.as_str(),
+                request.kilometres.get(),
+                &action.vehicle_component_id.0,
+                false,
+            )?;
+        }
         let event_id = id(&transaction)?;
         let now = timestamp(&transaction)?;
         let event: MaintenanceEvent = parse(

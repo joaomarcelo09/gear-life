@@ -141,13 +141,21 @@ impl Repository {
             request.rotation_date.as_str(),
             request.km.get(),
         )?;
-        reject_rotation_service_tie(
-            &transaction,
-            &request.vehicle_id.0,
-            request.rotation_date.as_str(),
-            request.km.get(),
-            true,
-        )?;
+        for before in &request.before {
+            if request.after.iter().any(|after| {
+                after.position == before.position
+                    && after.vehicle_component_id != before.vehicle_component_id
+            }) {
+                reject_rotation_service_tie(
+                    &transaction,
+                    &request.vehicle_id.0,
+                    request.rotation_date.as_str(),
+                    request.km.get(),
+                    &before.vehicle_component_id.0,
+                    true,
+                )?;
+            }
+        }
         let latest: Option<String> = transaction.query_row(
             "SELECT max(rotation_date) FROM tire_rotations WHERE vehicle_id=?1",
             [&request.vehicle_id.0],
@@ -404,13 +412,21 @@ impl Repository {
         if conflict {
             return Err(StorageError::ChronologyConflict);
         }
-        reject_rotation_service_tie(
-            &tx,
-            &request.vehicle_id.0,
-            request.rotation_date.as_str(),
-            request.km.get(),
-            true,
-        )?;
+        for before in &request.before {
+            if request.after.iter().any(|after| {
+                after.position == before.position
+                    && after.vehicle_component_id != before.vehicle_component_id
+            }) {
+                reject_rotation_service_tie(
+                    &tx,
+                    &request.vehicle_id.0,
+                    request.rotation_date.as_str(),
+                    request.km.get(),
+                    &before.vehicle_component_id.0,
+                    true,
+                )?;
+            }
+        }
         let revision = Revision::new(
             prior
                 .revision

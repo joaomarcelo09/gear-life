@@ -21,6 +21,10 @@ export function bindTires(components: Components, state: TireAssignmentState | u
   });
 }
 
+export function hideTirePositions(components: Components) {
+  return components.map(item => item.definition.componentDefinitionId.startsWith('synthetic-uno-tire-') ? { ...item, definition: { ...item.definition, position: '' } } : item);
+}
+
 export function sceneTires(components: Components, state: TireAssignmentState | undefined): TireAssignments | undefined {
   if (!state) return undefined;
   const entries = state.assignments.map(assignment => [assignment.position.toLowerCase(), components.find(item => item.component.vehicleComponentId === assignment.vehicleComponentId)?.definition.componentDefinitionId]);

@@ -2,6 +2,7 @@ import { errorMessage } from './errors';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { commands, type Contracts, type Projection, type VehicleSummary, type Baseline, type UsageProfile } from './commands';
 import { componentLabel } from './CorrectionDetails';
+import { bindTires, hasTires, hideTirePositions } from './tireBinding';
 
 const tracking = { UNKNOWN: 'Desconhecido', ESTIMATED: 'Estimado', TRACKED: 'Acompanhado' };
 const schedule = { UNKNOWN: 'Desconhecido', NOT_DUE: 'Ainda não atingido', DUE_SOON: 'Próximo da referência', DUE: 'Referência atingida', OVERDUE: 'Referência ultrapassada', INSPECTION_REQUIRED: 'Inspeção indicada' };
@@ -138,7 +139,7 @@ export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, 
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   function updateDrafts() { if (mounted.current) onDirtyChange?.(Object.keys(drafts.current).length > 0); }
-  const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; version: number; declarationVersion: number; vehicleId: string } | null>(null);
+  const [data, setData] = useState<{ projections: Projection[]; components: Components; baselines: Baseline[]; tireError: boolean; version: number; declarationVersion: number; vehicleId: string } | null>(null);
   const [declarationVersion, setDeclarationVersion] = useState(0);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -155,14 +156,14 @@ export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, 
     setData(null);
     setError('');
     try {
-      const [projections, components, records] = await Promise.all([commands.getVehicleProjections({ vehicleId: vehicle.vehicle.vehicleId }), commands.listComponents({ vehicleId: vehicle.vehicle.vehicleId }), commands.correctionRecords({ vehicleId: vehicle.vehicle.vehicleId })]);
-      if (current === request.current) setData({ projections: projections.projections, components: components.components, baselines: records.baselines ?? [], version: refreshVersion, declarationVersion, vehicleId });
+      const [projections, components, records, tires] = await Promise.all([commands.getVehicleProjections({ vehicleId }), commands.listComponents({ vehicleId }), commands.correctionRecords({ vehicleId }), (hasTires(vehicle) ? commands.tireAssignments({ vehicleId }) : Promise.resolve(undefined)).then(value => ({ value, failed: false }), () => ({ value: undefined, failed: true }))]);
+      if (current === request.current) setData({ projections: projections.projections, components: tires.failed ? hideTirePositions(components.components) : bindTires(components.components, tires.value), baselines: records.baselines ?? [], tireError: tires.failed, version: refreshVersion, declarationVersion, vehicleId });
     } catch (error) {
       if (current !== request.current) return;
       setError('Não foi possível carregar as referências.');
       throw error;
     }
-  }, [vehicleId, refreshVersion, declarationVersion]);
+  }, [vehicleId, vehicle.vehicle.templateId, vehicle.vehicle.templateVersion, refreshVersion, declarationVersion]);
   useEffect(() => { load().catch(() => {}); return () => { request.current++; }; }, [load]);
   const currentData = data?.version === refreshVersion && data.declarationVersion === declarationVersion && data.vehicleId === vehicleId ? data : null;
   return <section className="empty-state"><h2>Referências de {vehicle.vehicle.nickname}</h2><button type="button" onClick={onClose}>Fechar referências</button>
@@ -173,6 +174,7 @@ export function Projections({ vehicle, demo, onClose, onChanged, onDirtyChange, 
     {error && <p role="alert">{error} <button type="button" onClick={() => { load().catch(() => {}); }}>Tentar novamente</button></p>}
     {!currentData && !error && <p>Carregando referências...</p>}
     {currentData && <><p>{currentData.projections.length} componentes · {currentData.projections.filter(p => p.trackingState !== 'UNKNOWN').length} acompanhados · {currentData.projections.filter(p => p.scheduleState === 'UNKNOWN').length} sem situação conhecida</p>
+      {currentData.tireError && <p role="alert">Posições dos pneus indisponíveis.</p>}
       {currentData.projections.length === 0 && <p>Nenhum componente disponível.</p>}
       {currentData.projections.map(p => <article key={p.vehicleComponentId}><h3>{componentLabel(currentData.components.find(c => c.component.vehicleComponentId === p.vehicleComponentId)?.definition)}</h3><ProjectionDetails projection={p} /><Assumptions key={`${p.vehicleComponentId}:${p.userReference?.revision ?? ''}`} p={p} baselines={currentData.baselines.filter(b => b.vehicleComponentId === p.vehicleComponentId)} reload={invalidate} drafts={drafts} updateDrafts={updateDrafts} onFailure={message => { if (mounted.current && currentVehicle.current === vehicleId) { setSuccess(''); setSaveError(message); } }} /></article>)}
     </>}

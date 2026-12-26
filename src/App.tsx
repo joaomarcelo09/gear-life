@@ -5,7 +5,7 @@ import { errorMessage } from './errors';
 import { Projections, formatProfile } from './Projections';
 import { ComponentWorkspace } from './ComponentWorkspace';
 import { TireRotations } from './TireRotations';
-import { bindTires, loadTires, positionAtService } from './tireBinding';
+import { bindTires, hideTirePositions, loadTires, positionAtService } from './tireBinding';
 import { positionLabel } from './CorrectionDetails';
 import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
 import { fluidDetails, fluidDraft, fluidError } from './FluidFields';
@@ -69,6 +69,7 @@ export default function App() {
   const [records, setRecords] = useState<Contracts['correction_records'][1] | null>(null);
   const [components, setComponents] = useState<Contracts['list_components'][1]['components']>([]);
   const [tires, setTires] = useState<Awaited<ReturnType<typeof loadTires>>>(null);
+  const [tireError, setTireError] = useState(false);
   const [history, setHistory] = useState<Contracts['list_maintenance_history'][1]['entries']>([]);
   const [editing, setEditing] = useState<Editor | null>(null);
   const [reason, setReason] = useState('');
@@ -130,13 +131,15 @@ export default function App() {
     setHistory([]);
     setComponents([]);
     setTires(null);
+    setTireError(false);
     setReason('');
     try {
       const vehicle = vehicles.find(item => item.vehicle.vehicleId === vehicleId);
-      const [data, events, componentData, tireData] = await Promise.all([commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId }), vehicle ? loadTires(vehicle) : Promise.resolve(null)]);
+      const [data, events, componentData, tireResult] = await Promise.all([commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId }), (vehicle ? loadTires(vehicle) : Promise.resolve(null)).then(value => ({ value, failed: false }), () => ({ value: null, failed: true }))]);
       if (request !== currentRequest.current) return;
-      setComponents(bindTires(componentData.components, tireData?.state));
-      setTires(tireData);
+      setComponents(tireResult.failed ? hideTirePositions(componentData.components) : bindTires(componentData.components, tireResult.value?.state));
+      setTires(tireResult.value);
+      setTireError(tireResult.failed);
       setRecords(data);
       setHistory(events.entries);
       setMessage('');
@@ -146,13 +149,15 @@ export default function App() {
 
   async function refreshAfterMaintenance(vehicleId: string) {
     setProjectionVersion(value => value + 1);
+    const request = currentVehicle.current === vehicleId ? ++currentRequest.current : -1;
     const vehicle = vehicles.find(item => item.vehicle.vehicleId === vehicleId);
-    const [, data, events, componentData, tireData] = await Promise.all([refreshGarageVehicle(vehicleId), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId }), vehicle ? loadTires(vehicle) : Promise.resolve(null)]);
-    if (currentVehicle.current !== vehicleId) return;
+    const [, data, events, componentData, tireResult] = await Promise.all([refreshGarageVehicle(vehicleId), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId }), (vehicle ? loadTires(vehicle) : Promise.resolve(null)).then(value => ({ value, failed: false }), () => ({ value: null, failed: true }))]);
+    if (currentVehicle.current !== vehicleId || request !== currentRequest.current) return;
     setRecords(data);
     setHistory(events.entries);
-    setComponents(bindTires(componentData.components, tireData?.state));
-    setTires(tireData);
+    setComponents(tireResult.failed ? hideTirePositions(componentData.components) : bindTires(componentData.components, tireResult.value?.state));
+    setTires(tireResult.value);
+    setTireError(tireResult.failed);
     setRefreshVersion(value => value + 1);
   }
 
@@ -426,6 +431,7 @@ export default function App() {
         {view === 'history' && !records && message && <button type="button" onClick={() => openRecords(readingVehicle)}>Tentar novamente</button>}
         {activeVehicle && showRecords && records && <section hidden={view !== 'history'} className="empty-state">
           <h2>Registros de {activeVehicle.vehicle.nickname}</h2>
+          {tireError && <p role="alert">Posições dos pneus indisponíveis.</p>}
           <button type="button" disabled={busy} onClick={() => retryRefresh(readingVehicle)}>Atualizar registros</button>
           <div onChangeCapture={() => { historyDirty.current = true; }} onClickCapture={event => { if ((event.target as HTMLElement).closest('button[type="button"]')) historyDirty.current = true; }}><MaintenanceEntry key={readingVehicle} vehicleId={readingVehicle} components={components} busy={busy || writing.has(readingVehicle)} setBusy={setBusy} startWrite={() => startWrite(readingVehicle)} endWrite={() => endWrite(readingVehicle)} onSaved={vehicleId => { historyDirty.current = false; committed(vehicleId); return refreshAfterMaintenance(vehicleId); }} refreshVersion={refreshVersion} /></div>
           <h3>Leituras</h3>

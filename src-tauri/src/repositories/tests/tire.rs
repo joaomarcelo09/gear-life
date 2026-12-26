@@ -19,7 +19,7 @@ fn populated_v7_upgrade_and_v8_repair_preserve_assignments() {
     let initial = repo.tire_assignments(&vehicle).unwrap();
     repo.connection().execute_batch("DROP TABLE tire_rotation_positions; DROP TABLE tire_rotations; DROP TABLE tire_current_assignments; DROP TABLE tire_initial_assignments; DROP TABLE tire_assignment_revisions; DROP INDEX vehicle_components_vehicle_id; PRAGMA user_version=7;").unwrap();
     drop(repo);
-    let mut repo = Repository::open(&path).unwrap();
+    let repo = Repository::open(&path).unwrap();
     assert_eq!(repo.tire_assignments(&vehicle).unwrap(), initial);
     repo.connection().execute_batch("DELETE FROM tire_current_assignments; DELETE FROM tire_initial_assignments; DELETE FROM tire_assignment_revisions;").unwrap();
     drop(repo);
@@ -250,4 +250,122 @@ fn service_rotation_ties_are_rejected_in_both_orders_and_corrections() {
         repo.record_maintenance(&backdated),
         Err(StorageError::ChronologyConflict)
     ));
+}
+
+#[test]
+fn unrelated_services_share_rotation_points_and_can_be_corrected() {
+    for service_first in [true, false] {
+        let mut repo = Repository::open_in_memory().unwrap();
+        repo.import_catalog(include_str!("../../../fixtures/demo-v7.json"))
+            .unwrap();
+        let create: CreateVehicleRequest = serde_json::from_value(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":2,"nickname":"uno","currentKm":100,"readingDate":"2024-01-01"})).unwrap();
+        let vehicle = repo
+            .create_vehicle(&create, true)
+            .unwrap()
+            .vehicle
+            .vehicle_id
+            .0;
+        let state = repo.tire_assignments(&vehicle).unwrap();
+        let mut after = state.assignments.clone();
+        let first = after[0].vehicle_component_id.clone();
+        after[0].vehicle_component_id = after[1].vehicle_component_id.clone();
+        after[1].vehicle_component_id = first;
+        let rotation: RecordTireRotationRequest = serde_json::from_value(json!({"vehicleId":vehicle,"expectedRevision":0,"rotationDate":"2024-02-01","km":200,"before":state.assignments,"after":after})).unwrap();
+        let components = repo
+            .list_components(&serde_json::from_value(json!({"vehicleId":vehicle})).unwrap())
+            .unwrap();
+        let ids: Vec<_> = components
+            .iter()
+            .filter(|item| {
+                let id = &item.definition.component_definition_id.0;
+                id == "synthetic-uno-steering-gear"
+                    || id == "synthetic-uno-coolant"
+                    || id.starts_with("synthetic-uno-rim-")
+            })
+            .map(|item| item.component.vehicle_component_id.0.clone())
+            .collect();
+        assert!(ids.len() >= 3);
+        let actions: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"vehicleComponentId":id,"type":"INSPECTION"}))
+            .collect();
+        let service: gear_life_domain::RecordMaintenanceRequest = serde_json::from_value(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":actions})).unwrap();
+        let (event, recorded) = if service_first {
+            let event = repo.record_maintenance(&service).unwrap();
+            (event, repo.record_tire_rotation(&rotation).unwrap())
+        } else {
+            let recorded = repo.record_tire_rotation(&rotation).unwrap();
+            (repo.record_maintenance(&service).unwrap(), recorded)
+        };
+        let unmoved: gear_life_domain::RecordMaintenanceRequest = serde_json::from_value(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":state.assignments[2].vehicle_component_id,"type":"INSPECTION"}]})).unwrap();
+        repo.record_maintenance(&unmoved).unwrap();
+        let mixed: gear_life_domain::RecordMaintenanceRequest = serde_json::from_value(json!({"vehicleId":vehicle,"serviceDate":"2024-02-01","kilometres":200,"actions":[{"vehicleComponentId":ids[0],"type":"INSPECTION"},{"vehicleComponentId":state.assignments[0].vehicle_component_id,"type":"INSPECTION"}]})).unwrap();
+        assert!(matches!(
+            repo.record_maintenance(&mixed),
+            Err(StorageError::ChronologyConflict)
+        ));
+        let correction: gear_life_domain::CorrectRecordRequest = serde_json::from_value(json!({"entityType":"MAINTENANCE_EVENT","entityId":event.event.event_id.0,"expectedRevision":0,"replacementValues":{"serviceDate":"2024-02-01","km":200,"costCents":null,"notes":"corrected","evidenceReference":null},"reason":"correction"})).unwrap();
+        repo.correct_record(&correction).unwrap();
+        let mut rotation_correction = rotation.clone();
+        rotation_correction.expected_revision = gear_life_domain::Revision::new(1).unwrap();
+        repo.correct_tire_rotation(
+            &recorded.rotation_id.0,
+            recorded.revision,
+            &rotation_correction,
+            "correction",
+        )
+        .unwrap();
+        let action_correction: gear_life_domain::CorrectRecordRequest = serde_json::from_value(json!({"entityType":"MAINTENANCE_ACTION","entityId":event.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":state.assignments[0].vehicle_component_id,"type":"INSPECTION","findings":null,"baselinePrecision":"UNKNOWN","ruleId":null,"ruleVersion":null},"reason":"correction"})).unwrap();
+        assert!(matches!(
+            repo.correct_record(&action_correction),
+            Err(StorageError::ChronologyConflict)
+        ));
+    }
+}
+
+#[test]
+fn rotation_mileage_updates_garage_and_tire_projections_without_resets() {
+    let mut repo = Repository::open_in_memory().unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo-v7.json"))
+        .unwrap();
+    let create: CreateVehicleRequest = serde_json::from_value(json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":2,"nickname":"uno","currentKm":10000,"readingDate":"2024-01-01"})).unwrap();
+    let vehicle = repo
+        .create_vehicle(&create, true)
+        .unwrap()
+        .vehicle
+        .vehicle_id
+        .0;
+    let state = repo.tire_assignments(&vehicle).unwrap();
+    for (index, km) in [10000, 12000].iter().enumerate() {
+        repo.declare_baseline(&serde_json::from_value(json!({"vehicleComponentId":state.assignments[index].vehicle_component_id,"purpose":"INSTALLATION","date":if index == 0 { "2024-01-01" } else { "2024-02-01" },"km":km,"precision":"EXACT"})).unwrap()).unwrap();
+    }
+    let mut after = state.assignments.clone();
+    let first = after[0].vehicle_component_id.clone();
+    after[0].vehicle_component_id = after[1].vehicle_component_id.clone();
+    after[1].vehicle_component_id = first;
+    let mut rotation: RecordTireRotationRequest = serde_json::from_value(json!({"vehicleId":vehicle,"expectedRevision":0,"rotationDate":"2024-03-01","km":14000,"before":state.assignments,"after":after})).unwrap();
+    let recorded = repo.record_tire_rotation(&rotation).unwrap();
+    assert_eq!(repo.list_vehicles().unwrap()[0].latest_km.get(), 14000);
+    rotation.expected_revision = gear_life_domain::Revision::new(1).unwrap();
+    rotation.km = gear_life_domain::Kilometres::new(15000).unwrap();
+    repo.correct_tire_rotation(
+        &recorded.rotation_id.0,
+        recorded.revision,
+        &rotation,
+        "mileage",
+    )
+    .unwrap();
+    assert_eq!(repo.list_vehicles().unwrap()[0].latest_km.get(), 15000);
+    let date = gear_life_domain::CivilDate::parse("2024-03-01").unwrap();
+    for (index, expected) in [5000, 3000].iter().enumerate() {
+        let projection = repo
+            .component_projection(&state.assignments[index].vehicle_component_id.0, &date)
+            .unwrap();
+        assert_eq!(
+            projection.latest_reading.unwrap().km.get()
+                - projection.baseline.unwrap().km.unwrap().get(),
+            *expected
+        );
+        assert!(projection.latest_service.is_none());
+    }
 }
