@@ -27,9 +27,16 @@ function AuditValues({ values, components }: { values: unknown; components: Comp
   })}</ul>;
 }
 
-export function CorrectionHistory({ audits, components }: { audits: Audit[]; components: Components }) {
+export function CorrectionHistory({ audits, components, baselines = [], userReferences = [] }: { audits: Audit[]; components: Components; baselines?: Contracts['correction_records'][1]['baselines']; userReferences?: Contracts['correction_records'][1]['userReferences'] }) {
+  function auditComponent(audit: Audit) {
+    let componentId: string | undefined;
+    if (audit.entityType === 'BASELINE_DECLARATION') componentId = baselines.find(baseline => baseline.baselineId === audit.entityId)?.vehicleComponentId;
+    if (audit.entityType === 'USER_REFERENCE') componentId = userReferences.find(reference => reference.referenceId === audit.entityId)?.vehicleComponentId;
+    return componentLabel(components.find(item => item.component.vehicleComponentId === componentId)?.definition);
+  }
   return <><h3>Histórico de correções</h3>{audits.length === 0 ? <p>Nenhuma correção registrada.</p> : <ul>{audits.map(audit => <li key={audit.auditId}>
     <p>{audit.correctedAt} · {label(audit.entityType)} · revisão {audit.priorRevision} → {audit.newRevision}</p>
+    {(audit.entityType === 'BASELINE_DECLARATION' || audit.entityType === 'USER_REFERENCE') && <p>Componente: {auditComponent(audit)}</p>}
     <p>Motivo: {audit.reason}</p><p>Antes:</p><AuditValues values={audit.priorValues} components={components} />
     <p>Depois:</p><AuditValues values={audit.newValues} components={components} />
   </li>)}</ul>}</>;

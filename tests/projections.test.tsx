@@ -250,9 +250,9 @@ test('keeps other reference drafts when a declaration refreshes the projections'
 
 
 test.each([
-  ['baseline', false], ['lifespan', false], ['baseline correction', false], ['lifespan correction', false],
-  ['baseline', true], ['lifespan', true], ['baseline correction', true], ['lifespan correction', true],
-] as const)('preserves a newer %s draft after a sibling refresh when the pending write rejects: %s', async (kind, reject) => {
+  ['baseline', false, 'Salvar referência aproximada'], ['lifespan', false, 'Salvar vida útil'], ['baseline correction', false, 'Corrigir referência aproximada'], ['lifespan correction', false, 'Corrigir vida útil'],
+  ['baseline', true, 'Salvar referência aproximada'], ['lifespan', true, 'Salvar vida útil'], ['baseline correction', true, 'Corrigir referência aproximada'], ['lifespan correction', true, 'Corrigir vida útil'],
+] as const)('preserves a newer %s draft after a sibling refresh when the pending write rejects: %s', async (kind, reject, buttonLabel) => {
   const vehicle = { vehicle: { vehicleId: 'v', nickname: 'Carro', usageProfile: 'NORMAL' } } as VehicleSummary;
   const baseline = { baselineId: 'baseline-a', vehicleComponentId: 'a', purpose: 'SERVICE', date: null, km: 100, precision: 'APPROXIMATE', origin: 'USER_DECLARATION', createdAt: '2024-01-01', revision: 0 };
   const reference = { referenceId: 'reference-a', vehicleComponentId: 'a', lifespanKm: 100, createdAt: '2024-01-01', revision: 0 };
@@ -273,7 +273,7 @@ test.each([
   fireEvent.click(within(article('A')).getByText('Declarar premissas do usuário'));
   const getForm = () => {
     const section = within(article('A'));
-    const button = section.getByRole('button', { name: isBaseline ? correction ? 'Corrigir referência aproximada' : 'Salvar referência aproximada' : correction ? 'Corrigir vida útil' : 'Salvar vida útil' });
+    const button = section.getByRole('button', { name: buttonLabel });
     return within(button.closest('form')!);
   };
   const valueLabel = isBaseline ? 'Quilometragem aproximada' : 'Vida útil estimada em km';

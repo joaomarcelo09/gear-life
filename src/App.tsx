@@ -42,6 +42,8 @@ export default function App() {
   const workspaceDirty = useRef(false);
   const referenceDirty = useRef(false);
   const readingDirty = useRef(false);
+  const readingGeneration = useRef(0);
+  const registrationGeneration = useRef(0);
   function discardDrafts(...drafts: { current: boolean }[]) {
     if (drafts.some(draft => draft.current) && !window.confirm('Descartar as alterações não salvas?')) return false;
     drafts.forEach(draft => { draft.current = false; });
@@ -98,6 +100,7 @@ export default function App() {
     if (updated) setVehicles(items => items.map(item => item.vehicle.vehicleId === vehicleId ? updated : item));
   }
   async function openRecords(vehicleId: string, navigate = true) {
+    readingGeneration.current++;
     garageRequest.current++;
     setWorkspaceVehicle('');
     setProjectionVehicle(current => current === vehicleId ? current : '');
@@ -223,14 +226,17 @@ export default function App() {
     setBusy(true);
     setGarageMessage('');
     garageRequest.current++;
+    const generation = registrationGeneration.current;
     try {
       const result = await commands.createVehicle({ templateId: template.templateId, templateVersion: template.version, nickname, currentKm: Number(km), readingDate: date, usageProfile: usageProfile || null });
       garageRequest.current++;
       setVehicles(items => [...items, result.vehicle]);
-      setNickname('');
-      setKm('');
-      setDate('');
-      setUsageProfile('');
+      if (registrationGeneration.current === generation) {
+        setNickname('');
+        setKm('');
+        setDate('');
+        setUsageProfile('');
+      }
     } catch {
       setGarageMessage('Não foi possível criar o veículo. Confira os dados e tente novamente.');
     } finally {
@@ -249,6 +255,7 @@ export default function App() {
     setReadingMessage('');
     garageRequest.current++;
     const version = mutations.current[readingVehicle] ?? 0;
+    const generation = readingGeneration.current;
     try {
       const result = await commands.recordOdometer({ vehicleId: readingVehicle, readingDate, kilometres: Number(readingKm) });
       if ((mutations.current[readingVehicle] ?? 0) === version) {
@@ -258,12 +265,14 @@ export default function App() {
       }
       committed(readingVehicle, true);
       setRefreshVersion(value => value + 1);
-      readingDirty.current = false;
-      setReadingVehicle('');
-      setReadingKm('');
-      setReadingDate('');
+      if (readingGeneration.current === generation) {
+        readingDirty.current = false;
+        setReadingVehicle('');
+        setReadingKm('');
+        setReadingDate('');
+      }
     } catch {
-      setReadingMessage('Não foi possível registrar a leitura. Confira a data e a sequência de quilometragens.');
+      if (readingGeneration.current === generation) setReadingMessage('Não foi possível registrar a leitura. Confira a data e a sequência de quilometragens.');
     } finally {
       setBusy(false);
       endWrite(readingVehicle);
@@ -274,6 +283,7 @@ export default function App() {
   const activeVehicle = vehicles.find(item => item.vehicle.vehicleId === readingVehicle);
 
   function selectReadingVehicle(vehicleId: string) {
+    readingGeneration.current++;
     garageRequest.current++;
     setWorkspaceVehicle('');
     setProjectionVehicle(current => !vehicleId || current === vehicleId ? current : '');
@@ -363,7 +373,7 @@ export default function App() {
             <h2 ref={readingHeading} tabIndex={-1}>Nova leitura</h2>
             {readingMessage && <p role="alert">{readingMessage}</p>}
             <p>{activeVehicle.vehicle.nickname} · {identity(activeVehicle.template, demo)}</p>
-            <form onSubmit={record} onChange={() => { readingDirty.current = true; }}>
+            <form onSubmit={record} onChange={() => { readingDirty.current = true; readingGeneration.current++; }}><fieldset disabled={busy}>
               <label>Data da leitura
                 <input type="date" required value={readingDate} onChange={e => setReadingDate(e.target.value)} />
               </label>
@@ -372,7 +382,7 @@ export default function App() {
               </label>
               <button disabled={busy}>Salvar leitura</button>
               <button type="button" disabled={busy} onClick={() => { readingDirty.current = false; selectReadingVehicle(''); }}>Cancelar</button>
-            </form>
+            </fieldset></form>
           </section>
         )}
         {view === 'history' && !records && !message && <p role="status">Carregando registros...</p>}
@@ -390,7 +400,7 @@ export default function App() {
           </li>)}</ul>}</HistoryFilters>
           {editing && message && <p ref={correctionError} tabIndex={-1} role="alert">{message}</p>}
           {editing && <div ref={correctionForm} onChangeCapture={() => { correctionDirty.current = true; }}><CorrectionEditor editing={editing} setEditing={value => { if (!value) correctionDirty.current = false; setEditing(value); }} components={components} reason={reason} setReason={setReason} busy={busy} onSubmit={correct} /></div>}
-          <CorrectionHistory audits={records.audits} components={components} />
+          <CorrectionHistory audits={records.audits} components={components} baselines={records.baselines} userReferences={records.userReferences} />
         </section>}
         <section className="empty-state" hidden={view !== 'garage'}>
           {templates.length === 0 ? (
@@ -402,7 +412,7 @@ export default function App() {
           ) : (
             <>
               <h2>Adicionar veículo</h2>
-              <form onSubmit={create}>
+              <form onSubmit={create} onChange={() => { registrationGeneration.current++; }}><fieldset disabled={busy}>
                 <label>Modelo
                   <select required value={selected} onChange={e => setSelected(e.target.value)}>
                     <option value="">Selecione</option>
@@ -429,7 +439,7 @@ export default function App() {
                   <input type="date" required value={date} onChange={e => setDate(e.target.value)} />
                 </label>
                 <button disabled={busy}>Adicionar veículo</button>
-              </form>
+              </fieldset></form>
             </>
           )}
         </section>

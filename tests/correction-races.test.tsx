@@ -64,6 +64,64 @@ test.each(['reading first', 'refresh first', 'new vehicle'])('workspace garage r
   expect(screen.getByText(/200 km/)).toBeTruthy();
 });
 function records(id:string){return {readings:[{readingId:id+"-read",vehicleId:id,readingDate:"2024-02-11",km:id==="v1"?54321:98765,createdAt:"2024-02-11T00:00:00Z",revision:0}],audits:[],actions:[]}}
+
+test.each(['success', 'rejection'])('pending registration fields stay protected on %s', async outcome => {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: Error) => void;
+  const pending = new Promise((done, fail) => { resolve = done; reject = fail; });
+  invoke.mockImplementation((name: string) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: [] });
+    if (name === 'create_vehicle') return pending;
+    return Promise.resolve({});
+  });
+  render(<App />);
+  const form = (await screen.findByRole('button', { name: 'Adicionar veículo' })).closest('form')!;
+  const fields = within(form);
+  fireEvent.change(fields.getByLabelText('Modelo'), { target: { value: '0' } });
+  fireEvent.change(fields.getByLabelText('Perfil de uso'), { target: { value: 'NORMAL' } });
+  fireEvent.change(fields.getByLabelText('Apelido'), { target: { value: 'Primeiro' } });
+  fireEvent.change(fields.getByLabelText('Quilometragem atual'), { target: { value: '100' } });
+  fireEvent.change(fields.getByLabelText('Data da leitura'), { target: { value: '2024-01-01' } });
+  fireEvent.submit(form);
+  for (const name of ['Modelo', 'Perfil de uso', 'Apelido', 'Quilometragem atual', 'Data da leitura']) expect(fields.getByLabelText(name).closest('fieldset')?.disabled).toBe(true);
+  if (outcome === 'success') await act(async () => { resolve({ vehicle: makeVehicle('v1', 'Primeiro') }); await pending; });
+  else await act(async () => { reject(new Error('offline')); await pending.catch(() => {}); });
+  expect((fields.getByLabelText('Apelido') as HTMLInputElement).value).toBe(outcome === 'success' ? '' : 'Primeiro');
+  if (outcome === 'rejection') expect((fields.getByLabelText('Quilometragem atual') as HTMLInputElement).value).toBe('100');
+});
+
+test.each(['success', 'rejection'])('pending reading fields and rejected draft remain protected on %s', async outcome => {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: Error) => void;
+  const pending = new Promise((done, fail) => { resolve = done; reject = fail; });
+  invoke.mockImplementation((name: string) => {
+    if (name === 'environment') return Promise.resolve({ demo: true });
+    if (name === 'list_vehicle_templates') return Promise.resolve({ templates: [template] });
+    if (name === 'list_vehicles') return Promise.resolve({ vehicles: [makeVehicle('v1', 'Primeiro'), makeVehicle('v2', 'Segundo')] });
+    if (name === 'record_odometer') return pending;
+    return Promise.resolve({});
+  });
+  render(<App />);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Registrar leitura' }))[0]);
+  const form = screen.getByRole('button', { name: 'Salvar leitura' }).closest('form')!;
+  fireEvent.change(within(form).getByLabelText('Data da leitura'), { target: { value: '2024-03-01' } });
+  fireEvent.change(within(form).getByLabelText('Quilometragem'), { target: { value: '200' } });
+  fireEvent.submit(form);
+  expect(within(form).getByLabelText('Quilometragem').closest('fieldset')?.disabled).toBe(true);
+  expect(within(form).getByLabelText('Data da leitura').closest('fieldset')?.disabled).toBe(true);
+  if (outcome === 'success') await act(async () => { resolve({ vehicle: makeVehicle('v1', 'Primeiro') }); await pending; });
+  else {
+    await act(async () => { reject(new Error('offline')); await pending.catch(() => {}); });
+    expect((within(form).getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('200');
+    expect((within(form).getByLabelText('Data da leitura') as HTMLInputElement).value).toBe('2024-03-01');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Registrar leitura' })[1]);
+    expect(confirm).toHaveBeenCalled();
+    expect((within(form).getByLabelText('Quilometragem') as HTMLInputElement).value).toBe('200');
+  }
+});
 function desktop(load:(id:string)=>any){
  invoke.mockImplementation((name:string,p:any)=>{
  const id=p.request.vehicleId;

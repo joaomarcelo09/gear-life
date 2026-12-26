@@ -27,3 +27,12 @@ test('identifies wheel positions in references', async () => {
   render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} />);
   for (const position of positions) expect(await screen.findByRole('heading', { name: `Roda · ${position}` })).toBeTruthy();
 });
+
+test.each(['BASELINE_DECLARATION', 'USER_REFERENCE'] as const)('resolves %s audit entities to wheel positions and handles missing records', entityType => {
+  const audits = [...positions.map((_, index) => ({ auditId: `audit-${index}`, entityType, entityId: `entity-${index}`, priorRevision: 0, newRevision: 1, priorValues: { km: 100 }, newValues: { km: 200 }, reason: 'ajuste', correctedAt: '2024-01-01' })), { auditId: 'missing', entityType, entityId: 'missing', priorRevision: 0, newRevision: 1, priorValues: {}, newValues: {}, reason: 'ajuste', correctedAt: '2024-01-01' }];
+  const baselines = positions.map((_, index) => ({ baselineId: `entity-${index}`, vehicleComponentId: `wheel-${index}` })) as Contracts['correction_records'][1]['baselines'];
+  const userReferences = positions.map((_, index) => ({ referenceId: `entity-${index}`, vehicleComponentId: `wheel-${index}` })) as Contracts['correction_records'][1]['userReferences'];
+  render(<CorrectionHistory audits={audits} components={components} baselines={baselines} userReferences={userReferences} />);
+  positions.forEach(position => expect(screen.getByText(`Componente: Roda · ${position}`)).toBeTruthy());
+  expect(screen.getByText('Componente: Componente indisponível')).toBeTruthy();
+});

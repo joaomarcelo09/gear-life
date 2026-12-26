@@ -491,6 +491,20 @@ fn correction_records_include_superseded_baselines_for_only_their_vehicle() {
 }
 
 #[test]
+fn correction_records_include_user_references_for_only_their_vehicle() {
+    let mut repository = Repository::open_in_memory().unwrap();
+    repository.import_catalog(&catalog().to_string()).unwrap();
+    let (vehicle, components) = create(&mut repository, "SEVERE");
+    let (other, _) = create(&mut repository, "SEVERE");
+    let reference = repository.set_user_reference(&request(json!({"vehicleComponentId":components[0],"lifespanKm":10000}))).unwrap();
+    let records = repository.correction_records(&vehicle).unwrap();
+    assert_eq!(records.user_references.len(), 1);
+    assert_eq!(records.user_references[0].reference_id, reference.reference_id);
+    assert_eq!(records.user_references[0].vehicle_component_id, reference.vehicle_component_id);
+    assert!(repository.correction_records(&other).unwrap().user_references.is_empty());
+}
+
+#[test]
 fn demo_v4_oil_fluid_change_resets_both_profiles_without_changing_v3() {
     let mut repo = Repository::open_in_memory().unwrap();
     repo.import_catalog(include_str!("../../../fixtures/demo-v3.json"))
