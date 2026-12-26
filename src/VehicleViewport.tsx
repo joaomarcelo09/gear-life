@@ -7,7 +7,7 @@ import modelUrl from '../assets/models/hatchback.glb?url';
 import { availableMappings, HatchbackModel } from './HatchbackModel';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { Contracts, VehicleSummary } from './commands';
-import { assemblies, assemblyVisible, effectiveMode, mappedDefinition, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
+import { assemblies, hatchbackAssemblies, assemblyVisible, effectiveMode, mappedDefinition, moveCamera, resetCamera, targetPosition, transitionScale, type Assembly, type SceneMode, type Vector } from './vehicleScene';
 
 type Components = Contracts['list_components'][1]['components'];
 type Props = { vehicle: VehicleSummary; components: Components; selected: string; onSelect: (id: string) => void };
@@ -58,7 +58,7 @@ function Body({ visible, reduced }: { visible: boolean; reduced: boolean }) {
   </group>;
 }
 
-function Scene({ components, selected, mode, reduced, onSelect, resetKey, keyboard, model }: { components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number }; model: Object3D | null }) {
+function Scene({ components, selected, mode, reduced, onSelect, resetKey, keyboard, model, isHatchback }: { components: Components; selected: string; mode: SceneMode; reduced: boolean; onSelect: (id: string) => void; resetKey: number; keyboard: { key: string; sequence: number }; model: Object3D | null; isHatchback: boolean }) {
   const selectedDefinition = components.find(entry => entry.component.vehicleComponentId === selected)?.definition.componentDefinitionId;
   const activeMode = effectiveMode(mode, selectedDefinition);
   const { camera } = useThree();
@@ -69,10 +69,10 @@ function Scene({ components, selected, mode, reduced, onSelect, resetKey, keyboa
     <ambientLight intensity={1.1} /><directionalLight position={[4, 7, 5]} intensity={2.5} />
     {model ? <HatchbackModel scene={model} selected={selectedDefinition} mode={activeMode} reduced={reduced} controls={controls} onSelect={id => { const entry = components.find(item => item.definition.componentDefinitionId === id); if (entry) onSelect(entry.component.vehicleComponentId); }} /> : <>
     <Body visible={activeMode !== 'isolated'} reduced={reduced} />
-    {assemblies.map(assembly => {
+    {(isHatchback ? hatchbackAssemblies : assemblies).map(assembly => {
       const entry = components.find(item => item.definition.componentDefinitionId === assembly.id);
       if (!entry) return null;
-      return <Part key={assembly.id} assembly={assembly} mode={activeMode} visible={assemblyVisible(assembly.id, selectedDefinition, activeMode)} reduced={reduced} selected={selectedDefinition === assembly.id} onSelect={() => onSelect(entry.component.vehicleComponentId)} />;
+      return <Part key={`${isHatchback}-${assembly.id}`} assembly={assembly} mode={activeMode} visible={assemblyVisible(assembly.id, selectedDefinition, activeMode)} reduced={reduced} selected={selectedDefinition === assembly.id} onSelect={() => onSelect(entry.component.vehicleComponentId)} />;
     })}
     </>}
     <OrbitControls ref={controls} makeDefault enableDamping={false} enablePan={false} minDistance={0.2} maxDistance={100} />
@@ -132,7 +132,7 @@ export function VehicleViewport({ vehicle, components, selected, onSelect }: Pro
           setKeyboard(value => ({ key: event.key, sequence: value.sequence + 1 }));
         }
       }}>
-        <ViewportBoundary onError={() => setFailed(true)}><Canvas camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Visualização do modelo indisponível.</p>}><Scene components={components} selected={selected} mode={mode} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} /></Canvas></ViewportBoundary>
+        <ViewportBoundary onError={() => setFailed(true)}><Canvas camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Visualização do modelo indisponível.</p>}><Scene components={components} selected={selected} mode={mode} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} isHatchback={isHatchback} /></Canvas></ViewportBoundary>
       </div>
     </> : <><p>Visualização do modelo indisponível.</p><p>Use a lista para selecionar e registrar cuidados dos componentes.</p></>}
     {unmapped.length > 0 && <details><summary>Componentes sem representação ({unmapped.length})</summary><ul>{unmapped.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" onClick={() => onSelect(entry.component.vehicleComponentId)}>Selecionar sem representação: {entry.definition.displayName} · {entry.definition.position || 'Sem posição'}</button></li>)}</ul></details>}
