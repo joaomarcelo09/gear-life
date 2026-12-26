@@ -8,13 +8,13 @@ const types: ActionType[] = ['REPLACEMENT', 'FLUID_CHANGE', 'INSPECTION', 'REPAI
 const precisions: Precision[] = ['EXACT', 'APPROXIMATE', 'UNKNOWN'];
 const blankAction = (): Action => ({ vehicleComponentId: '', type: 'INSPECTION', findings: '', baselinePrecision: 'UNKNOWN' });
 
-export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved, refreshVersion = 0 }: { vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void>; refreshVersion?: number }) {
+export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved, refreshVersion = 0, initialComponentId = '', autoFocus = false }: { autoFocus?: boolean; initialComponentId?: string; vehicleId: string; components: Components; busy: boolean; setBusy: (value: boolean) => void; onSaved: (vehicleId: string) => Promise<void>; refreshVersion?: number }) {
   const [date, setDate] = useState('');
   const [km, setKm] = useState('');
   const [cost, setCost] = useState('');
   const [notes, setNotes] = useState('');
   const [evidence, setEvidence] = useState('');
-  const [actions, setActions] = useState<Action[]>([blankAction()]);
+  const [actions, setActions] = useState<Action[]>([{ ...blankAction(), vehicleComponentId: initialComponentId }]);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   useEffect(() => {
@@ -43,7 +43,7 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
       setBusy(false);
       return;
     }
-    setDate(''); setKm(''); setCost(''); setNotes(''); setEvidence(''); setActions([blankAction()]);
+    setDate(''); setKm(''); setCost(''); setNotes(''); setEvidence(''); setActions([{ ...blankAction(), vehicleComponentId: initialComponentId }]);
     try { await onSaved(vehicleId); setSuccess('Manutenção salva.'); }
     catch { setSuccess('Manutenção salva, mas não foi possível atualizar os dados. Atualize os registros.'); }
     finally { setBusy(false); }
@@ -51,13 +51,13 @@ export function MaintenanceEntry({ vehicleId, components, busy, setBusy, onSaved
   return <section><h3>Registrar manutenção</h3>
     {components.length === 0 ? <p>Nenhum componente disponível para este veículo.</p> : <form onSubmit={submit} onChange={() => setSuccess(value => value === 'Manutenção salva.' ? '' : value)} onInvalid={() => setSuccess('')}>
       <fieldset disabled={busy}>
-        <label>Data do serviço<input type="date" required value={date} onChange={e => setDate(e.target.value)} /></label>
+        <label>Data do serviço<input type="date" required autoFocus={autoFocus} value={date} onChange={e => setDate(e.target.value)} /></label>
         <label>Quilometragem do serviço<input type="number" required min="0" step="1" value={km} onChange={e => setKm(e.target.value)} /></label>
         <label>Custo em reais (opcional)<input inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} /></label>
         <label>Observações<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
         <label>Referência do comprovante<input value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
         {actions.map((action, index) => <fieldset key={index}><legend>Ação {index + 1}</legend>
-          <label>Componente da ação<select required value={action.vehicleComponentId} onChange={e => update(index, { vehicleComponentId: e.target.value })}><option value="">Selecione</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select></label>
+          <label>Componente da ação<select required value={action.vehicleComponentId} onChange={e => update(index, { vehicleComponentId: e.target.value })}><option value="">Selecione</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}{item.definition.position ? ` · ${item.definition.position}` : ''} · {item.definition.system}{components.filter(other => other.definition.displayName === item.definition.displayName && other.definition.position === item.definition.position && other.definition.system === item.definition.system).length > 1 && ` · ${item.component.vehicleComponentId}`}</option>)}</select></label>
           <label>Tipo da ação<select value={action.type} onChange={e => update(index, { type: e.target.value as ActionType })}>{types.map(type => <option key={type} value={type}>{labels[type]}</option>)}</select></label>
           <label>Constatações da ação<input value={action.findings} onChange={e => update(index, { findings: e.target.value })} /></label>
           <label>Precisão da referência<select value={action.baselinePrecision} onChange={e => update(index, { baselinePrecision: e.target.value as Precision })}>{precisions.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
@@ -84,7 +84,7 @@ export function HistoryFilters({ components, history, children }: { components: 
   const costs = entries.filter(({ event }) => event.costCents !== null);
   const total = costs.reduce((sum, { event }) => sum + (event.costCents ?? 0), 0);
   return <><h3>Histórico de manutenções</h3><div className="filters">
-    <label>Filtrar componente<select value={component} onChange={e => setComponent(e.target.value)}><option value="">Todos</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}</option>)}</select></label>
+    <label>Filtrar componente<select value={component} onChange={e => setComponent(e.target.value)}><option value="">Todos</option>{components.map(item => <option key={item.component.vehicleComponentId} value={item.component.vehicleComponentId}>{item.definition.displayName}{item.definition.position ? ` · ${item.definition.position}` : ''}</option>)}</select></label>
     <label>Filtrar tipo<select value={type} onChange={e => setType(e.target.value)}><option value="">Todos</option>{types.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
     <label>Desde<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Até<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
   </div><p>{entries.length} {entries.length === 1 ? 'manutenção' : 'manutenções'} · {costs.length} com custo informado · Total {formatCost(total)}</p>{entries.length === 0 && <p>Nenhuma manutenção encontrada.</p>}{children(entries)}</>;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Projections, formatProfile } from './Projections';
+import { ComponentWorkspace } from './ComponentWorkspace';
 import { MaintenanceEntry, HistoryFilters, formatCost } from './Maintenance';
 import { CorrectionEditor, CorrectionHistory, labels, type Editor } from './CorrectionDetails';
 import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
@@ -17,6 +18,7 @@ export default function App() {
   const [selected, setSelected] = useState('');
   const [usageProfile, setUsageProfile] = useState<'NORMAL' | 'SEVERE' | ''>('');
   const [projectionVehicle, setProjectionVehicle] = useState('');
+  const [workspaceVehicle, setWorkspaceVehicle] = useState('');
   const [nickname, setNickname] = useState('');
   const [km, setKm] = useState('');
   const [date, setDate] = useState('');
@@ -36,7 +38,26 @@ export default function App() {
 
   const currentRequest = useRef(0);
   const currentVehicle = useRef('');
+  const garageRequest = useRef(0);
+  const vehicleRequests = useRef<Record<string, number>>({});
+
+  function nextVehicleRequest(vehicleId: string) {
+    const version = (vehicleRequests.current[vehicleId] ?? 0) + 1;
+    vehicleRequests.current[vehicleId] = version;
+    return version;
+  }
+
+  async function refreshGarageVehicle(vehicleId: string) {
+    garageRequest.current++;
+    const version = nextVehicleRequest(vehicleId);
+    const garage = await commands.listVehicles({});
+    if (vehicleRequests.current[vehicleId] !== version) return;
+    const updated = garage.vehicles.find(item => item.vehicle.vehicleId === vehicleId);
+    if (updated) setVehicles(items => items.map(item => item.vehicle.vehicleId === vehicleId ? updated : item));
+  }
   async function openRecords(vehicleId: string) {
+    garageRequest.current++;
+    setWorkspaceVehicle('');
     setProjectionVehicle(current => current === vehicleId ? current : '');
     const request = ++currentRequest.current;
     currentVehicle.current = vehicleId;
@@ -60,8 +81,7 @@ export default function App() {
 
   async function refreshAfterMaintenance(vehicleId: string) {
     setProjectionVersion(value => value + 1);
-    const [garage, data, events, componentData] = await Promise.all([commands.listVehicles({}), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
-    setVehicles(garage.vehicles);
+    const [, data, events, componentData] = await Promise.all([refreshGarageVehicle(vehicleId), commands.correctionRecords({ vehicleId }), commands.listMaintenanceHistory({ vehicleId }), commands.listComponents({ vehicleId })]);
     if (currentVehicle.current !== vehicleId) return;
     setRecords(data);
     setHistory(events.entries);
@@ -103,6 +123,7 @@ export default function App() {
     }
     for (const key of ['notes', 'evidenceReference', 'findings', 'ruleId']) if (values[key] === '') values[key] = null;
     setBusy(true);
+    garageRequest.current++;
     try {
       await commands.correctRecord({ entityType: editing.entityType, entityId: editing.entityId, expectedRevision: editing.expectedRevision, replacementValues: values as ReplacementValues, reason });
       setRefreshVersion(value => value + 1);
@@ -111,8 +132,7 @@ export default function App() {
         setRecords(null);
       }
       try {
-        const garage = await commands.listVehicles({});
-        setVehicles(garage.vehicles);
+        await refreshGarageVehicle(readingVehicle);
         if (currentVehicle.current === readingVehicle) {
           const refreshed = await openRecords(readingVehicle);
           if (!refreshed && currentVehicle.current === readingVehicle) setMessage('Correção salva, mas não foi possível atualizar os registros.');
@@ -128,11 +148,12 @@ export default function App() {
   const [backupMessage, setBackupMessage] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const load = useCallback(() => {
+    const garageVersion = ++garageRequest.current;
     setState('loading');
     Promise.all([commands.environment({}), commands.listVehicleTemplates({}), commands.listVehicles({})]).then(([environment, catalog, garage]) => {
       setDemo(environment.demo);
       setTemplates(catalog.templates);
-      setVehicles(garage.vehicles);
+      if (garageVersion === garageRequest.current) setVehicles(garage.vehicles);
       setState('ready');
     }).catch(() => setState('error'));
   }, []);
@@ -147,8 +168,10 @@ export default function App() {
     }
     setBusy(true);
     setMessage('');
+    garageRequest.current++;
     try {
       const result = await commands.createVehicle({ templateId: template.templateId, templateVersion: template.version, nickname, currentKm: Number(km), readingDate: date, usageProfile: usageProfile || null });
+      garageRequest.current++;
       setVehicles(items => [...items, result.vehicle]);
       setNickname('');
       setKm('');
@@ -169,8 +192,11 @@ export default function App() {
     }
     setBusy(true);
     setMessage('');
+    garageRequest.current++;
     try {
       const result = await commands.recordOdometer({ vehicleId: readingVehicle, readingDate, kilometres: Number(readingKm) });
+      garageRequest.current++;
+      nextVehicleRequest(readingVehicle);
       setVehicles(items => items.map(item => item.vehicle.vehicleId === readingVehicle ? result.vehicle : item));
       setRefreshVersion(value => value + 1);
       setReadingVehicle('');
@@ -187,6 +213,8 @@ export default function App() {
   const activeVehicle = vehicles.find(item => item.vehicle.vehicleId === readingVehicle);
 
   function selectReadingVehicle(vehicleId: string) {
+    garageRequest.current++;
+    setWorkspaceVehicle('');
     setProjectionVehicle(current => current === vehicleId ? current : '');
     currentRequest.current++;
     currentVehicle.current = vehicleId;
@@ -230,6 +258,7 @@ export default function App() {
     )}
     {state === 'ready' && (
       <>
+        {workspaceVehicle && vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle) && <ComponentWorkspace key={workspaceVehicle} vehicle={vehicles.find(item => item.vehicle.vehicleId === workspaceVehicle)!} onClose={() => { garageRequest.current++; setWorkspaceVehicle(''); }} onSaved={() => refreshGarageVehicle(workspaceVehicle)} />}
         <section className="empty-state">
           <h2>Cópia de segurança</h2>
           <p>A cópia contém seus dados locais, que podem incluir informações pessoais. Guarde o arquivo em um local seguro.</p>
@@ -246,7 +275,8 @@ export default function App() {
                   <p>{identity(item.template, demo)}</p>
                   <p>Uso fixado: {formatProfile(item.vehicle.usageProfile)}</p>
                   <p>{item.latestKm.toLocaleString('pt-BR')} km · {item.readingDate}</p>
-                  <button type="button" onClick={() => { if (readingVehicle && readingVehicle !== item.vehicle.vehicleId) selectReadingVehicle(''); setProjectionVehicle(item.vehicle.vehicleId); }}>Ver referências</button>
+                  <button type="button" onClick={() => { selectReadingVehicle(''); setProjectionVehicle(''); setWorkspaceVehicle(item.vehicle.vehicleId); }}>Explorar componentes</button>
+                  <button type="button" onClick={() => { garageRequest.current++; setWorkspaceVehicle(''); if (readingVehicle && readingVehicle !== item.vehicle.vehicleId) selectReadingVehicle(''); setProjectionVehicle(item.vehicle.vehicleId); }}>Ver referências</button>
                   <button type="button" disabled={busy} onClick={() => selectReadingVehicle(item.vehicle.vehicleId)}>Registrar leitura</button>
                   <button type="button" disabled={busy} onClick={() => openRecords(item.vehicle.vehicleId)}>Registros e correções</button>
                 </li>
