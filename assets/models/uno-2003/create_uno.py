@@ -97,6 +97,7 @@ box('engine_bay_floor', (1.16, 0, 0.30), (1.08, 1.38, 0.06), trim)
 box('engine_bay_firewall', (0.57, 0, 0.62), (0.08, 1.45, 0.64), paint)
 box('front_panel', (1.76, 0, 0.57), (0.06, 1.48, 0.72), paint)
 box('rear_panel', (-1.76, 0, 0.61), (0.06, 1.48, 0.68), paint)
+box('rear_window_sill', (-1.77, 0, 0.985), (0.06, 1.36, 0.09), paint)
 box('hood', (1.17, 0, 0.96), (1.12, 1.48, 0.055), paint)
 box('roof', (-0.57, 0, 1.65), (1.92, 1.36, 0.07), paint)
 
@@ -107,16 +108,20 @@ for side, y in [('left', 0.765), ('right', -0.765)]:
     panel('glass_side_rear_' + side, rear if y > 0 else rear[::-1], glass)
     line('window_frame_front_' + side, front + [front[0]], 0.035, paint)
     line('window_frame_rear_' + side, rear + [rear[0]], 0.035, paint)
-    panel('roof_edge_' + side, [(-1.57,y,1.57),(0.14,y,1.57),(0.14,y*0.89,1.65),(-1.53,y*0.89,1.65)], paint)
+    roof_edge = [(-1.57,y,1.57),(0.14,y,1.57),(0.14,y*0.89,1.65),(-1.53,y*0.89,1.65)]
+    panel('roof_edge_' + side, roof_edge[::-1] if y > 0 else roof_edge, paint)
     line('door_seam_' + side, [(0.52,y*1.002,0.96),(0.48,y*1.002,0.36),(-0.57,y*1.002,0.36),(-0.57,y*1.002,0.96)], 0.008, trim)
     box('door_handle_' + side, (-0.37, y*1.013, 0.88), (0.18,0.025,0.035), trim)
     box('side_mirror_' + side, (0.42, y*1.10, 1.04), (0.18,0.15,0.12), trim)
 
 panel('glass_windshield', [(0.54,-0.70,0.98),(0.54,0.70,0.98),(0.16,0.66,1.58),(0.16,-0.66,1.58)], glass)
 panel('glass_rear', [(-1.60,-0.65,1.57),(-1.60,0.65,1.57),(-1.77,0.67,1.02),(-1.77,-0.67,1.02)], glass)
+panel('rear_roof_bridge', [(-1.60,-0.65,1.57),(-1.53,-0.68,1.615),(-1.53,0.68,1.615),(-1.60,0.65,1.57)], paint)
 for side in (-1, 1):
-    panel('windshield_pillar_' + str(side), [(0.54,side*0.70,0.98),(0.52,side*0.765,0.98),(0.14,side*0.765,1.57),(0.16,side*0.66,1.58)], paint)
-    panel('hatch_pillar_' + str(side), [(-1.77,side*0.67,1.02),(-1.65,side*0.765,0.98),(-1.55,side*0.765,1.57),(-1.60,side*0.65,1.57)], paint)
+    windshield_pillar = [(0.54,side*0.70,0.98),(0.52,side*0.765,0.98),(0.14,side*0.765,1.57),(0.16,side*0.66,1.58)]
+    hatch_pillar = [(-1.77,side*0.67,1.02),(-1.65,side*0.765,0.98),(-1.55,side*0.765,1.57),(-1.60,side*0.65,1.57)]
+    panel('windshield_pillar_' + str(side), windshield_pillar if side > 0 else windshield_pillar[::-1], paint)
+    panel('hatch_pillar_' + str(side), hatch_pillar[::-1] if side > 0 else hatch_pillar, paint)
 line('windshield_frame', [(0.54,-0.70,0.98),(0.54,0.70,0.98),(0.16,0.66,1.58),(0.16,-0.66,1.58),(0.54,-0.70,0.98)], 0.035, paint)
 line('rear_window_frame', [(-1.77,-0.67,1.02),(-1.77,0.67,1.02),(-1.60,0.65,1.57),(-1.60,-0.65,1.57),(-1.77,-0.67,1.02)], 0.035, paint)
 line('hatch_seam', [(-1.795,-0.65,0.46),(-1.795,0.65,0.46),(-1.795,0.65,0.99),(-1.60,0.65,1.60),(-1.60,-0.65,1.60),(-1.795,-0.65,0.99),(-1.795,-0.65,0.46)], 0.008, trim)

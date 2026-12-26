@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { Box3, Vector3 } from 'three';
+import { Box3, Raycaster, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import modelData from '../assets/models/uno-2003/uno-2003.glb?url&inline';
 
@@ -42,6 +42,30 @@ test('wheel positions and engine bay follow the documented axes', async () => {
   expect(size.x).toBeLessThan(4);
   expect(size.y).toBeGreaterThan(1);
   expect(size.y).toBeLessThan(2);
+});
+
+test('rear roof bridge and both roof edges face outward', async () => {
+  const scene = await loadModel();
+  scene.updateMatrixWorld(true);
+  const cases = [
+    ['rear_roof_bridge', new Vector3(-1.57, 2, 0), new Vector3(0, -1, 0)],
+    ['roof_edge_left', new Vector3(-1, 1.60, -1), new Vector3(0, 0, 1)],
+    ['roof_edge_right', new Vector3(-1, 1.60, 1), new Vector3(0, 0, -1)],
+  ] as const;
+  for (const [name, origin, direction] of cases) {
+    const node = scene.getObjectByName(name);
+    expect(node).toBeDefined();
+    expect(new Raycaster(origin, direction).intersectObject(node!).length).toBeGreaterThan(0);
+  }
+});
+
+test('rear window sill closes the strip above the rear body panel', async () => {
+  const scene = await loadModel();
+  scene.updateMatrixWorld(true);
+  for (const height of [0.951, 0.965]) {
+    const ray = new Raycaster(new Vector3(-3, height, 0), new Vector3(1, 0, 0));
+    expect(ray.intersectObjects(scene.children, true)[0]?.object.name).toBe('rear_window_sill');
+  }
 });
 
 test('service assemblies are separate roots with distinct exploded bounds', async () => {
