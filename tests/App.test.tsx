@@ -162,3 +162,13 @@ test('rejects empty registration without issuing a create command', async () => 
   fireEvent.submit(form);
   expect(invoke.mock.calls.some(([name]) => name === 'create_vehicle')).toBe(false);
 });
+
+test('labels the Uno as illustrative in demo registration and garage', async () => {
+  const template = { templateId: 'synthetic-uno-mille-fire-2003', version: 1, make: 'Fiat', model: 'Uno', modelYear: 2003, engine: 'Ilustrativo', body: 'Ilustrativo', market: 'Demonstração', variant: 'Ilustrativo', assetId: 'illustrative-uno-mille-fire-2003', reviewStatus: 'DRAFT' };
+  const vehicle = { vehicle: { vehicleId: 'uno', nickname: 'Meu Uno', templateId: template.templateId, templateVersion: 1, usageProfile: 'NORMAL', createdAt: '2024-01-01T00:00:00Z', revision: 0 }, template, latestKm: 100, readingDate: '2024-01-01', componentCounts: { total: 6, tracked: 0, due: 0, unknown: 6 } };
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'environment' ? { demo: true } : name === 'list_vehicles' ? { vehicles: [vehicle] } : { templates: [template] }));
+  render(<App />);
+  expect(await screen.findByRole('option', { name: 'Fiat Uno · modelo ilustrativo fictício' })).toBeTruthy();
+  expect(screen.getAllByText('Fiat Uno · modelo ilustrativo fictício')).toHaveLength(2);
+  expect(screen.getByText(/Demonstração: dados fictícios, sem aplicação veicular verificada/)).toBeTruthy();
+});

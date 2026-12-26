@@ -8,7 +8,7 @@ import { CorrectionEditor, CorrectionHistory, componentLabel, labels, type Edito
 import { commands, type VehicleSummary, type VehicleTemplate, type Contracts, type EntityType, type ReplacementValues } from './commands';
 
 function identity(template: VehicleTemplate, demo = false) {
-  if (demo) return `${template.make} ${template.model} · modelo fictício`;
+  if (demo) return `${template.make} ${template.model} · modelo ilustrativo fictício`;
   return `${template.make} ${template.model} ${template.modelYear} · ${template.variant} · ${template.engine} · ${template.body} · ${template.market}`;
 }
 

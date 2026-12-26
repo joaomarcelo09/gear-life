@@ -101,3 +101,85 @@ fn synthetic_workflow_survives_restart_and_backup_without_production_data() {
     assert!(production.list_vehicles().unwrap().is_empty());
     assert!(production.list_vehicle_templates().unwrap().is_empty());
 }
+
+#[test]
+fn uno_demo_upgrade_and_services_remain_isolated_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let demo_path = directory.path().join("demo.sqlite3");
+    let production_path = directory.path().join("production.sqlite3");
+    let mut demo = Repository::open(&demo_path).unwrap();
+    for snapshot in [
+        include_str!("../../../fixtures/demo.json"),
+        include_str!("../../../fixtures/demo-v2.json"),
+        include_str!("../../../fixtures/demo-v3.json"),
+        include_str!("../../../fixtures/demo-v4.json"),
+        include_str!("../../../fixtures/demo-v5.json"),
+    ] {
+        demo.import_catalog(snapshot).unwrap();
+    }
+    let existing = demo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":5,"nickname":"Existing","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let old_components = demo.list_components(&request::<ListComponentsRequest>(json!({"vehicleId":existing}))).unwrap();
+    let old_component = &old_components[0].component.vehicle_component_id.0;
+    let old_reading = demo.record_odometer(&request(json!({"vehicleId":existing,"readingDate":"2024-02-01","kilometres":200}))).unwrap().0;
+    demo.correct_record(&request(json!({"entityType":"ODOMETER_READING","entityId":old_reading.reading_id.0,"expectedRevision":0,"replacementValues":{"readingDate":"2024-02-01","km":210},"reason":"correction"}))).unwrap();
+    demo.record_maintenance(&request(json!({"vehicleId":existing,"serviceDate":"2024-03-01","kilometres":300,"actions":[{"vehicleComponentId":old_component,"type":"REPAIR"}]}))).unwrap();
+    let snapshots: Vec<(i64, String)> = {
+        let mut statement = demo.connection().prepare("SELECT id, snapshot FROM catalog_snapshots WHERE catalog_id='synthetic' ORDER BY version").unwrap();
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+        rows
+    };
+    demo.connection().execute_batch("CREATE TRIGGER fail_uno BEFORE INSERT ON catalog_components WHEN NEW.external_id='synthetic-uno-battery' BEGIN SELECT RAISE(ABORT, 'failure'); END;").unwrap();
+    assert!(demo.import_catalog(include_str!("../../../fixtures/demo-v6.json")).is_err());
+    assert_eq!(demo.connection().query_row("SELECT count(*) FROM catalog_snapshots WHERE catalog_id='synthetic'", [], |row| row.get::<_, i64>(0)).unwrap(), 5);
+    demo.connection().execute_batch("DROP TRIGGER fail_uno").unwrap();
+    demo.import_catalog(include_str!("../../../fixtures/demo-v6.json")).unwrap();
+    demo.import_catalog(include_str!("../../../fixtures/demo-v6.json")).unwrap();
+    assert_eq!(demo.garage_templates(true).unwrap().len(), 2);
+    assert!(demo.garage_templates(false).unwrap().is_empty());
+    let uno_request = json!({"templateId":"synthetic-uno-mille-fire-2003","templateVersion":1,"nickname":"Uno","currentKm":100,"readingDate":"2024-01-01"});
+    assert!(demo.create_vehicle(&request(uno_request.clone()), false).is_err());
+    let uno = demo.create_vehicle(&request(uno_request), true).unwrap().vehicle.vehicle_id.0;
+    let hatch = demo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":5,"nickname":"Hatch","currentKm":100,"readingDate":"2024-01-01"})), true).unwrap().vehicle.vehicle_id.0;
+    let components = demo.list_components(&request::<ListComponentsRequest>(json!({"vehicleId":uno}))).unwrap();
+    assert_eq!(components.len(), 6);
+    assert!(demo.list_components(&request::<ListComponentsRequest>(json!({"vehicleId":hatch}))).unwrap().iter().all(|item| item.definition.template_id.0 == "synthetic-fictional-template"));
+    let ids: std::collections::HashSet<_> = components.iter().map(|item| &item.component.vehicle_component_id.0).collect();
+    assert_eq!(ids.len(), 6);
+    let component = |id: &str| &components.iter().find(|item| item.component.component_definition_id.0 == id).unwrap().component.vehicle_component_id.0;
+    let filter = component("synthetic-uno-oil-filter");
+    let oil = component("synthetic-uno-engine-oil");
+    let reservoir = component("synthetic-uno-coolant-reservoir");
+    let coolant = component("synthetic-uno-coolant");
+    let date = CivilDate::parse("2024-03-01").unwrap();
+    for item in &components {
+        let projection = demo.component_projection(&item.component.vehicle_component_id.0, &date).unwrap();
+        assert!(projection.schedule_baseline.is_none());
+        assert!(projection.latest_service.is_none());
+        assert!(projection.reference.is_none());
+        assert!(projection.progress.is_none());
+        assert!(projection.distance_remaining_km.is_none());
+        assert!(projection.due_date.is_none());
+    }
+    let event = demo.record_maintenance(&request(json!({"vehicleId":uno,"serviceDate":"2024-02-01","kilometres":200,"costCents":1234,"actions":[{"vehicleComponentId":filter,"type":"REPLACEMENT","baselinePrecision":"EXACT"}]}))).unwrap();
+    assert_eq!(event.event.km.get(), 200);
+    assert_eq!(event.event.cost_cents.unwrap().get(), 1234);
+    demo.record_maintenance(&request(json!({"vehicleId":uno,"serviceDate":"2024-03-01","kilometres":300,"actions":[{"vehicleComponentId":reservoir,"type":"REPLACEMENT"}]}))).unwrap();
+    for id in [oil, coolant] {
+        assert!(demo.component_projection(id, &date).unwrap().latest_service.is_none());
+        assert_eq!(demo.list_maintenance_history(&request::<ListMaintenanceHistoryRequest>(json!({"vehicleId":uno,"componentId":id}))).unwrap().totals.event_count, 0);
+    }
+    drop(demo);
+    let mut demo = Repository::open(&demo_path).unwrap();
+    demo.import_catalog(include_str!("../../../fixtures/demo-v6.json")).unwrap();
+    for (id, snapshot) in snapshots {
+        assert_eq!(demo.connection().query_row("SELECT snapshot FROM catalog_snapshots WHERE id=?1", [id], |row| row.get::<_, String>(0)).unwrap(), snapshot);
+    }
+    assert_eq!(demo.list_components(&request::<ListComponentsRequest>(json!({"vehicleId":existing}))).unwrap().len(), old_components.len());
+    assert_eq!(demo.correction_records(&existing).unwrap().audits.len(), 1);
+    assert_eq!(demo.list_maintenance_history(&request::<ListMaintenanceHistoryRequest>(json!({"vehicleId":existing}))).unwrap().totals.event_count, 1);
+    assert_eq!(demo.list_maintenance_history(&request::<ListMaintenanceHistoryRequest>(json!({"vehicleId":uno}))).unwrap().totals.event_count, 2);
+    assert!(demo.component_projection(oil, &date).unwrap().latest_service.is_none());
+    let production = Repository::open(&production_path).unwrap();
+    assert!(production.list_vehicles().unwrap().is_empty());
+    assert!(production.garage_templates(false).unwrap().is_empty());
+}
