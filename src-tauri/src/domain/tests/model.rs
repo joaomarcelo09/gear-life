@@ -400,8 +400,13 @@ fn uno_service_manifest_matches_export_and_catalog() {
     ))
     .unwrap();
     let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/models/uno-2003");
-    assert_eq!(manifest.validate(&catalog, &bundle).unwrap().unmapped_components,
-        vec!["synthetic-uno-coolant", "synthetic-uno-engine-oil"]);
+    assert_eq!(
+        manifest
+            .validate(&catalog, &bundle)
+            .unwrap()
+            .unmapped_components,
+        vec!["synthetic-uno-coolant", "synthetic-uno-engine-oil"]
+    );
     let expected = [
         ("uno_oil_filter", "synthetic-uno-oil-filter"),
         ("uno_battery", "synthetic-uno-battery"),

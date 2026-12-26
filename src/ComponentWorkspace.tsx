@@ -106,12 +106,12 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
   }
   return <section className="empty-state workspace" aria-label="Explorador de componentes">
     <div className="workspace-heading"><div><h2>Componentes de {vehicle.vehicle.nickname}</h2><p>Perfil: {formatProfile(vehicle.vehicle.usageProfile)} · Modelo versão {vehicle.vehicle.templateVersion}</p></div><button type="button" onClick={onClose}>Fechar explorador</button></div>
-    {vehicle.template?.templateId === 'synthetic-uno-mille-fire-2003' && <p>Uno ilustrativo: dados fictícios, sem aplicação veicular verificada ou intervalos de manutenção.</p>}
     {error && <p role="alert">{error} <button type="button" disabled={busy || refreshing} onClick={() => { (stale ? retrySaved() : load()).catch(() => {}); }}>Tentar novamente</button></p>}
     {stale && refreshing && !error && <p role="status">Atualizando dados...</p>}
     {stale && !refreshing && !error && <p role="alert">Não foi possível atualizar todos os dados. <button type="button" disabled={busy || refreshing} onClick={() => { retrySaved().catch(() => {}); }}>Tentar novamente</button></p>}
     {!data && !error && <p>Carregando componentes...</p>}
     {data && <div className="workspace-grid">
+      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} onSelect={select} />
       <nav aria-label="Componentes"><label>Buscar componentes<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
         {item && <button type="button" className="details-link" onClick={() => { details.current?.focus(); details.current?.scrollIntoView?.({ block: 'start' }); }}>Ir para detalhes de {item.definition.displayName}</button>}
         {filtered.length === 0 && <p>{data.components.length ? 'Nenhum componente encontrado.' : 'Nenhum componente disponível para este veículo.'}</p>}
@@ -121,7 +121,6 @@ export function ComponentWorkspace({ vehicle, onClose, onSaved, onCommitted, onD
           </ul></div>)}
         </section>)}
       </nav>
-      <VehicleViewport reduced={reduced} key={vehicleId} vehicle={vehicle} components={data.components} selected={selected} onSelect={select} />
       <section ref={details} tabIndex={-1} className="workspace-details" aria-label="Detalhes do componente">
         {!item ? <p>Selecione um componente para ver os detalhes.</p> : <><h3>{item.definition.displayName}</h3><p>{item.definition.system} · {item.definition.position || 'Sem posição'}</p>
           <button type="button" onClick={() => { setShowForm(true); form.current?.querySelector('input')?.focus(); }}>Registrar ação</button>

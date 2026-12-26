@@ -136,17 +136,10 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
   const activeMode = mode === 'isolated' && !isMapped(selectedDefinition) ? 'normal' : mode;
   useLayoutEffect(() => { if (mode !== activeMode) setMode(activeMode); }, [mode, activeMode]);
   return <div className="workspace-viewport" role="region" aria-label="Visualização do veículo">
-    <p>Ilustração fictícia e inexata, sem valor de referência técnica.</p>
+    <p>{vehicle.template?.templateId === 'synthetic-uno-mille-fire-2003' ? 'Uno ilustrativo: geometria e localização dos componentes aproximadas, dados fictícios, sem aplicação veicular verificada ou intervalos de manutenção.' : 'Ilustração fictícia e inexata, sem valor de referência técnica.'}</p>
     {modelDescriptor && modelFailed && <p>{descriptor?.assemblies ? 'Modelo indisponível; exibindo ilustração alternativa.' : 'Modelo indisponível.'}</p>}
     {modelDescriptor && !model && !modelFailed && !failed && <p role="status">Carregando modelo...</p>}
     {supported && !failed && (!modelDescriptor || !!model || (modelFailed && !!descriptor?.assemblies)) ? <>
-      <div className="viewport-controls" aria-label="Controles da visualização">
-        <button type="button" aria-pressed={activeMode === 'normal'} onClick={() => setMode('normal')}>Normal</button>
-        <button type="button" aria-pressed={activeMode === 'exploded'} onClick={() => setMode('exploded')}>Explodido</button>
-        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!isMapped(selectedDefinition)} onClick={() => setMode('isolated')}>Isolar selecionado</button>
-        <button type="button" onClick={() => { setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
-      </div>
-      <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>
       <div className="vehicle-canvas" ref={setCanvas} tabIndex={0} role="group" aria-label="Controles de câmera da visualização" onKeyDown={event => {
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-'].includes(event.key)) {
           event.preventDefault();
@@ -155,6 +148,14 @@ function VehicleViewportContent({ vehicle, components, selected, onSelect, reduc
       }}>
         <ViewportBoundary onError={() => setFailed(true)}><Canvas frameloop="demand" camera={{ position: [5, 3.5, 5], fov: 45 }} fallback={<p>Prévia 3D opcional. Use a lista para navegar pelos componentes com o teclado.</p>}><Scene vehicleId={vehicle.vehicle.vehicleId} components={components} selected={selected} reduced={reduced} onSelect={onSelect} resetKey={resetKey} keyboard={keyboard} model={model} descriptor={descriptor!} mode={activeMode} /></Canvas></ViewportBoundary>
       </div>
+      <div className="viewport-controls" aria-label="Controles da visualização">
+        <button type="button" aria-pressed={activeMode === 'normal'} onClick={() => setMode('normal')}>Normal</button>
+        <button type="button" aria-pressed={activeMode === 'exploded'} onClick={() => setMode('exploded')}>Explodido</button>
+        <button type="button" aria-pressed={activeMode === 'isolated'} disabled={!isMapped(selectedDefinition)} onClick={() => setMode('isolated')}>Isolar selecionado</button>
+        <button type="button" onClick={() => { setMode('normal'); setResetKey(value => value + 1); }}>Restaurar e redefinir câmera</button>
+      </div>
+      {modelDescriptor && <p>Use Explodido para revelar e selecionar peças que ficam ocultas pela carroceria.</p>}
+      <p>Arraste para girar e use a roda do mouse para aproximar. Na visualização, use as setas para girar e + ou - para aproximar ou afastar. Use a lista para selecionar pelo teclado.</p>
     </> : <>{(!modelDescriptor || modelFailed || failed) && <p>Visualização do modelo indisponível.</p>}<p>Use a lista para selecionar e registrar cuidados dos componentes.</p></>}
     {unmapped.length > 0 && <details><summary>Componentes sem representação ({unmapped.length})</summary><ul>{unmapped.map(entry => <li key={entry.component.vehicleComponentId}><button type="button" onClick={() => onSelect(entry.component.vehicleComponentId)}>Selecionar sem representação: {entry.definition.displayName} · {entry.definition.position || 'Sem posição'}</button></li>)}</ul></details>}
   </div>;
