@@ -482,7 +482,7 @@ pub struct MaintenanceActionReplacement {
         deserialize_with = "present_measurement",
         skip_serializing_if = "Option::is_none"
     )]
-    pub measurement: Option<Option<Measurement>>,
+    pub measurement: Option<Option<Box<Measurement>>>,
     pub vehicle_component_id: VehicleComponentId,
     pub r#type: ActionType,
     pub findings: Option<String>,
@@ -492,8 +492,8 @@ pub struct MaintenanceActionReplacement {
 }
 fn present_measurement<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<Option<Measurement>>, D::Error> {
-    Option::<Measurement>::deserialize(deserializer).map(Some)
+) -> Result<Option<Option<Box<Measurement>>>, D::Error> {
+    Option::<Box<Measurement>>::deserialize(deserializer).map(Some)
 }
 replacement_model!(BaselineDeclarationReplacement { purpose: BaselinePurpose, date: Option<CivilDate>, km: Option<Kilometres>, precision: BaselinePrecision, origin: BaselineOrigin });
 replacement_model!(UserReferenceReplacement {

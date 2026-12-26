@@ -593,23 +593,51 @@ fn measurements_are_atomic_audited_and_survive_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("measurements.sqlite3");
     let mut repo = Repository::open(&path).unwrap();
-    repo.import_catalog(include_str!("../../../fixtures/demo.json")).unwrap();
+    repo.import_catalog(include_str!("../../../fixtures/demo.json"))
+        .unwrap();
     let vehicle = repo.create_vehicle(&request(json!({"templateId":"synthetic-fictional-template","templateVersion":1,"nickname":"test","currentKm":100,"readingDate":"2024-02-01"})), true).unwrap().vehicle.vehicle_id.0;
-    let component = repo.list_components(&request(json!({"vehicleId":vehicle}))).unwrap()[0].component.vehicle_component_id.0.clone();
+    let component = repo
+        .list_components(&request(json!({"vehicleId":vehicle})))
+        .unwrap()[0]
+        .component
+        .vehicle_component_id
+        .0
+        .clone();
     let measurement = json!({"testName":"test","method":"method","value":1.5,"unit":"unit","conditions":"ambient","evidenceReference":"report","confidence":"UNKNOWN","group":"g","fillPeriod":"f","additions":"none"});
     let mut input = json!({"vehicleId":vehicle,"serviceDate":"2024-03-01","kilometres":120,"actions":[{"vehicleComponentId":component,"type":"INSPECTION","findings":"observed","measurement":measurement}]});
     let event = repo.record_maintenance(&request(input.clone())).unwrap();
     input["actions"][0]["measurement"]["unit"] = json!("");
     assert!(repo.record_maintenance(&request(input)).is_err());
-    assert_eq!(history(&repo, json!({"vehicleId":vehicle})).totals.event_count, 1);
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle}))
+            .totals
+            .event_count,
+        1
+    );
     let mut correction = json!({"entityType":"MAINTENANCE_ACTION","entityId":event.actions[0].action_id.0,"expectedRevision":0,"replacementValues":{"vehicleComponentId":component,"type":"INSPECTION","findings":"corrected","baselinePrecision":"UNKNOWN","ruleId":null,"ruleVersion":null,"measurement":measurement},"reason":"transcription"});
     correction["replacementValues"]["measurement"]["value"] = json!(2.0);
     repo.correct_record(&request(correction.clone())).unwrap();
-    assert!(matches!(repo.correct_record(&request(correction)), Err(StorageError::RevisionConflict)));
+    assert!(matches!(
+        repo.correct_record(&request(correction)),
+        Err(StorageError::RevisionConflict)
+    ));
     let records = repo.correction_records(&vehicle).unwrap();
-    assert_eq!(records.audits[0].prior_values["measurement"]["value"], json!(1.5));
-    assert_eq!(records.audits[0].new_values["measurement"]["value"], json!(2.0));
+    assert_eq!(
+        records.audits[0].prior_values["measurement"]["value"],
+        json!(1.5)
+    );
+    assert_eq!(
+        records.audits[0].new_values["measurement"]["value"],
+        json!(2.0)
+    );
     drop(repo);
     let repo = Repository::open(&path).unwrap();
-    assert_eq!(history(&repo, json!({"vehicleId":vehicle})).entries[0].actions[0].measurement.as_ref().unwrap().value, 2.0);
+    assert_eq!(
+        history(&repo, json!({"vehicleId":vehicle})).entries[0].actions[0]
+            .measurement
+            .as_ref()
+            .unwrap()
+            .value,
+        2.0
+    );
 }

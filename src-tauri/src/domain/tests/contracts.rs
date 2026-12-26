@@ -237,6 +237,19 @@ fn maintenance_action_measurement_roundtrips_without_changing_legacy_shape() {
 }
 
 #[test]
+fn action_replacement_measurement_preserves_missing_null_and_value() {
+    let legacy = json!({"vehicleComponentId":"c", "type":"INSPECTION", "findings":"ok", "baselinePrecision":"EXACT", "ruleId":null, "ruleVersion":null});
+    let mut explicit_null = legacy.clone();
+    explicit_null["measurement"] = Value::Null;
+    let mut measured = legacy.clone();
+    measured["measurement"] = json!({"testName":"test", "method":"method", "value":1.5, "unit":"u", "conditions":null, "evidenceReference":null, "confidence":"UNKNOWN", "group":null, "fillPeriod":null, "additions":null});
+    for value in [legacy, explicit_null, measured] {
+        let replacement: ReplacementValues = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(replacement).unwrap(), value);
+    }
+}
+
+#[test]
 fn measurements_require_finite_values_and_inspection_context() {
     let base = json!({"vehicleId":"v","serviceDate":"2024-01-01","kilometres":10,"actions":[{"vehicleComponentId":"c","type":"INSPECTION","measurement":{"testName":"test","method":"method","value":1.5,"unit":"unit","confidence":"UNKNOWN"}}]});
     let today = CivilDate::parse("2024-01-02").unwrap();
