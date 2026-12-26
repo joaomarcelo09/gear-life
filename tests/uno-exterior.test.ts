@@ -43,3 +43,26 @@ test('wheel positions and engine bay follow the documented axes', async () => {
   expect(size.y).toBeGreaterThan(1);
   expect(size.y).toBeLessThan(2);
 });
+
+test('service assemblies are separate roots with distinct exploded bounds', async () => {
+  const scene = await loadModel();
+  const manifest = (await import('../assets/models/uno-2003/uno-2003.manifest.json')).default;
+  const bounds = manifest.mappings.map(mapping => {
+    const matches = scene.children.filter(child => child.name === mapping.node);
+    expect(matches).toHaveLength(1);
+    const node = matches[0];
+    expect(node.position.toArray()).toEqual(mapping.original.position);
+    expect(node.quaternion.toArray()).toEqual(mapping.original.rotation);
+    expect(node.scale.toArray()).toEqual(mapping.original.scale);
+    const original = new Box3().setFromObject(node);
+    expect(original.isEmpty()).toBe(false);
+    node.position.fromArray(mapping.original.position).add(new Vector3().fromArray(mapping.explosionOffset));
+    const exploded = new Box3().setFromObject(node);
+    node.position.fromArray(mapping.original.position);
+    expect(new Box3().setFromObject(node).equals(original)).toBe(true);
+    return exploded;
+  });
+  for (let i = 0; i < bounds.length; i++) {
+    for (let j = i + 1; j < bounds.length; j++) expect(bounds[i].intersectsBox(bounds[j])).toBe(false);
+  }
+});
