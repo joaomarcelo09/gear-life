@@ -21,5 +21,9 @@ export function MeasurementDetails({ measurement }: { measurement?: Measurement 
 
 export function compatibleMeasurements(a?: Measurement | null, b?: Measurement | null) {
   const noAdditions = (value?: string | null) => ['none', 'nenhuma'].includes(value?.trim().toLowerCase() ?? '');
-  return !!(a && b && a.group && a.fillPeriod && a.conditions && noAdditions(a.additions) && noAdditions(b.additions) && a.testName === b.testName && a.method === b.method && a.unit === b.unit && a.group === b.group && a.fillPeriod === b.fillPeriod && a.conditions === b.conditions);
+  if (!a || !b || !a.group || !a.fillPeriod || !a.conditions) return false;
+  if (!noAdditions(a.additions) || !noAdditions(b.additions)) return false;
+  const sameTest = a.testName === b.testName && a.method === b.method && a.unit === b.unit;
+  const sameContext = a.group === b.group && a.fillPeriod === b.fillPeriod && a.conditions === b.conditions;
+  return sameTest && sameContext;
 }

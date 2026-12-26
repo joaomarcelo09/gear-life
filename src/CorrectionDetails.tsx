@@ -18,10 +18,16 @@ function label(value: string): string {
   return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value;
 }
 
+function auditValue(value: unknown): string {
+  if (value == null || value === '') return 'Não informado';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
 function AuditValues({ values, components }: { values: unknown; components: Components }) {
   if (!values || typeof values !== 'object') return null;
   return <ul>{Object.entries(values).filter(([key]) => key !== 'ruleId' && key !== 'ruleVersion').map(([key, value]) => {
-    let display = value == null || value === '' ? 'Não informado' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+    let display = auditValue(value);
     if (key === 'vehicleComponentId') display = componentLabel(components.find(item => item.component.vehicleComponentId === value)?.definition);
     if (key === 'type' || key === 'baselinePrecision') display = label(display);
     return <li key={key}>{label(key)}: {display}</li>;
