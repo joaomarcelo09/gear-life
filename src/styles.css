@@ -43,3 +43,16 @@ summary:focus-visible { outline: 3px solid #7cd5bf; outline-offset: 3px; }
 .schedule-due_soon, .schedule-inspection_required { color: #ffe2a5; }
 .schedule-not_due { color: #a8e5d6; }
 .schedule-unknown { color: #c4d1d7; }
+
+.workspace-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.workspace-heading p { margin: 0 0 12px; }
+.workspace-grid { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(200px, 1.25fr) minmax(220px, 1.2fr); gap: 16px; align-items: start; }
+.workspace-grid > * { min-width: 0; }
+.workspace-grid h3, .workspace-grid h4 { margin: 12px 0 6px; overflow-wrap: anywhere; }
+.workspace-viewport { min-height: 250px; display: grid; align-content: center; text-align: center; padding: 16px; border: 1px dashed #546a74; border-radius: 8px; color: #b6c6ce; }
+.component-list { list-style: none; margin: 0; padding: 0; }
+.component-list button { width: 100%; text-align: left; margin-bottom: 4px; background: #d4e2e6; overflow-wrap: anywhere; }
+.component-list button[aria-pressed="true"] { background: #7cd5bf; outline: 2px solid white; }
+.workspace-details { overflow-wrap: anywhere; }
+.workspace > button { margin-top: 16px; }
+@media (max-width: 760px) { .workspace-grid { grid-template-columns: 1fr; } .workspace-viewport { min-height: 140px; } }
