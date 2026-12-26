@@ -743,6 +743,28 @@ fn coolant_interval(
     })
 }
 
+fn coolant_interval_with_partial_coverage(
+    history: &CoolantHistory,
+    as_of: &CivilDate,
+    km: Option<IntervalKm>,
+    months: Option<IntervalMonths>,
+) -> DomainResult<(CoolantInterval, bool)> {
+    match coolant_interval(history, as_of, km, months) {
+        Ok(interval) => Ok((interval, false)),
+        Err(_) => {
+            let distance = coolant_interval(history, as_of, km, None);
+            let calendar = coolant_interval(history, as_of, None, months);
+            let mut interval = match (distance, calendar) {
+                (Ok(value), Err(_)) | (Err(_), Ok(value)) => value,
+                _ => coolant_interval(history, as_of, None, None)?,
+            };
+            interval.partial_coverage = true;
+            interval.state = classify(interval.consumed_percent.map(|p| p / 100.0), true, false);
+            Ok((interval, true))
+        }
+    }
+}
+
 fn coolant_rule_applies(
     input: &CoolantProjectionInput,
     history: &CoolantHistory,
@@ -847,18 +869,20 @@ pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantPr
         .official_rule
         .as_ref()
         .filter(|_| eligibility == CoolantEligibility::Applicable);
-    let official = eligible.and_then(|rule| {
-        coolant_interval(
+    let official = if let Some(rule) = eligible {
+        let (interval, unrepresentable) = coolant_interval_with_partial_coverage(
             &history,
             &factual.as_of_date,
             rule.rule.interval_km,
             rule.rule.interval_months,
-        )
-        .ok()
-    });
-    if eligible.is_some() && official.is_none() {
-        eligibility = CoolantEligibility::Unrepresentable;
-    }
+        )?;
+        if unrepresentable {
+            eligibility = CoolantEligibility::Unrepresentable;
+        }
+        Some(interval)
+    } else {
+        None
+    };
     let fill = history
         .full_change
         .as_ref()
@@ -868,7 +892,7 @@ pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantPr
         .iter()
         .filter(|item| {
             item.action.r#type == ActionType::FluidTopUp
-                && history.full_change.as_ref().is_some_and(|base| {
+                && history.full_change.as_ref().is_none_or(|base| {
                     base.date
                         .as_ref()
                         .is_none_or(|day| &item.service_date >= day)
@@ -892,34 +916,12 @@ pub fn project_coolant(input: &CoolantProjectionInput) -> DomainResult<CoolantPr
                 "Reference requires a distance or calendar interval",
             ));
         }
-        let result = coolant_interval(
+        let (interval, unrepresentable) = coolant_interval_with_partial_coverage(
             &history,
             &factual.as_of_date,
             reference.interval_km,
             reference.interval_months,
-        );
-        let unrepresentable = result.is_err();
-        let interval = match result {
-            Ok(interval) => interval,
-            Err(_) => {
-                let km =
-                    coolant_interval(&history, &factual.as_of_date, reference.interval_km, None);
-                let months = coolant_interval(
-                    &history,
-                    &factual.as_of_date,
-                    None,
-                    reference.interval_months,
-                );
-                let mut interval = match (km, months) {
-                    (Ok(value), Err(_)) | (Err(_), Ok(value)) => value,
-                    _ => coolant_interval(&history, &factual.as_of_date, None, None)?,
-                };
-                interval.partial_coverage = true;
-                interval.state =
-                    classify(interval.consumed_percent.map(|p| p / 100.0), true, false);
-                interval
-            }
-        };
+        )?;
         comparisons.push(CoolantComparison {
             reference: reference.clone(),
             evidence_class: EvidenceClass::UserAssumption,

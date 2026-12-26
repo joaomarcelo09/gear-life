@@ -664,6 +664,62 @@ fn coolant_unrepresentable_target_does_not_hide_other_comparisons() {
 }
 
 #[test]
+fn coolant_top_up_without_full_change_remains_visible() {
+    let mut input = coolant_input();
+    input.history.baselines.clear();
+    input
+        .history
+        .actions
+        .push(action("FLUID_TOP_UP", "2024-02-01", 10500));
+    let result = project_coolant(&input).unwrap();
+    assert_eq!(result.additions.len(), 1);
+    assert!(result.history.full_change.is_none());
+    assert!(result.history.elapsed_days.is_none());
+    assert!(result.history.elapsed_km.is_none());
+    assert!(result.comparisons[0].interval.target_km.is_none());
+    assert!(result.comparisons[0].interval.target_date.is_none());
+    assert!(result.comparisons[0].interval.remaining_km.is_none());
+    assert!(result.comparisons[0].interval.remaining_days.is_none());
+}
+
+#[test]
+fn coolant_official_unrepresentable_dimensions_preserve_independent_limits() {
+    for (reading, state) in [
+        (11999, ScheduleState::Unknown),
+        (12000, ScheduleState::Due),
+        (12001, ScheduleState::Overdue),
+    ] {
+        let mut input = eligible_coolant_input();
+        let rule = &mut input.official_rule.as_mut().unwrap().rule;
+        rule.interval_km = Some(IntervalKm::new(2000).unwrap());
+        rule.interval_months = Some(IntervalMonths::new(100000).unwrap());
+        input.history.latest_reading.as_mut().unwrap().km = Kilometres::new(reading).unwrap();
+        let result = project_coolant(&input).unwrap();
+        assert_eq!(result.eligibility, CoolantEligibility::Unrepresentable);
+        let interval = result.official.unwrap();
+        assert_eq!(interval.target_km.unwrap().get(), 12000);
+        assert_eq!(interval.remaining_km.unwrap().get(), 12000 - reading as i64);
+        assert!(interval.target_date.is_none());
+        assert!(interval.remaining_days.is_none());
+        assert!(interval.partial_coverage);
+        assert_eq!(interval.state, state);
+    }
+    let mut input = eligible_coolant_input();
+    let rule = &mut input.official_rule.as_mut().unwrap().rule;
+    rule.interval_km = Some(IntervalKm::new(9_007_199_254_740_991).unwrap());
+    rule.interval_months = Some(IntervalMonths::new(1).unwrap());
+    let result = project_coolant(&input).unwrap();
+    assert_eq!(result.eligibility, CoolantEligibility::Unrepresentable);
+    let interval = result.official.unwrap();
+    assert!(interval.target_km.is_none());
+    assert!(interval.remaining_km.is_none());
+    assert_eq!(interval.target_date.unwrap().as_str(), "2024-02-29");
+    assert_eq!(interval.remaining_days, Some(-31));
+    assert!(interval.partial_coverage);
+    assert_eq!(interval.state, ScheduleState::Overdue);
+}
+
+#[test]
 fn coolant_comparison_audit_values_round_trip() {
     let value = StoredCoolantComparison {
         id: "comparison".into(),

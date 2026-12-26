@@ -55,7 +55,14 @@ test('creates, corrects and removes comparisons with reason and revision', async
 
 test('keeps drafts and exposes revision conflicts', async () => {
   setup();
-  invoke.mockImplementation((name: string) => name === 'update_coolant_comparison' ? Promise.reject({ code: 'REVISION_CONFLICT' }) : name === 'get_vehicle_projections' ? Promise.resolve({ projections: [projection] }) : name === 'correction_records' ? Promise.resolve({ baselines: [], actions: [] }) : name === 'get_coolant_projection' ? Promise.resolve(coolant) : name === 'list_coolant_comparisons' ? Promise.resolve([{ id: 'a', revision: 2, reference: coolant.comparisons[0].reference }]) : Promise.resolve({ components: [] }));
+  invoke.mockImplementation((name: string) => {
+    if (name === 'update_coolant_comparison') return Promise.reject({ code: 'REVISION_CONFLICT' });
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [projection] });
+    if (name === 'correction_records') return Promise.resolve({ baselines: [], actions: [] });
+    if (name === 'get_coolant_projection') return Promise.resolve(coolant);
+    if (name === 'list_coolant_comparisons') return Promise.resolve([{ id: 'a', revision: 2, reference: coolant.comparisons[0].reference }]);
+    return Promise.resolve({ components: [] });
+  });
   const edit = (await screen.findByText('Editar Cenário A · revisão 2')).closest('form')!;
   fireEvent.change(within(edit).getByLabelText('Nome da comparação'), { target: { value: 'Novo nome' } });
   fireEvent.change(within(edit).getByLabelText('Motivo da alteração'), { target: { value: 'Correção' } });
@@ -68,7 +75,14 @@ test('shows the recorded fill and dated addition with its eligibility outcome', 
   const details = { operation: 'TOP_UP' as const, contents: 'WATER_ONLY' as const, product: null, productForm: 'NOT_APPLICABLE' as const, concentrationPercent: null, concentrationBasis: null, waterType: 'TAP' as const, waterDetails: null, amount: 1, amountUnit: 'L', observations: null, evidenceReference: null, source: null, confidence: null };
   const action = { actionId: 'topup', eventId: 'event', vehicleComponentId: 'c', type: 'FLUID_TOP_UP' as const, findings: null, baselinePrecision: 'EXACT' as const, ruleId: null, ruleVersion: null, fluidDetails: details };
   setup();
-  invoke.mockImplementation((name: string) => name === 'get_coolant_projection' ? Promise.resolve({ ...coolant, eligibility: 'INCOMPATIBLE_ADDITION', fill: { serviceDate: '2025-01-01', km: 1000, action: { ...action, actionId: 'fill', fluidDetails: null } }, additions: [{ serviceDate: '2025-06-01', km: 2000, action }] }) : name === 'get_vehicle_projections' ? Promise.resolve({ projections: [projection] }) : name === 'correction_records' ? Promise.resolve({ baselines: [], actions: [] }) : name === 'list_coolant_comparisons' ? Promise.resolve([]) : Promise.resolve({ components: [] }));
+  const result = { ...coolant, eligibility: 'INCOMPATIBLE_ADDITION', fill: { serviceDate: '2025-01-01', km: 1000, action: { ...action, actionId: 'fill', fluidDetails: null } }, additions: [{ serviceDate: '2025-06-01', km: 2000, action }] };
+  invoke.mockImplementation((name: string) => {
+    if (name === 'get_coolant_projection') return Promise.resolve(result);
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [projection] });
+    if (name === 'correction_records') return Promise.resolve({ baselines: [], actions: [] });
+    if (name === 'list_coolant_comparisons') return Promise.resolve([]);
+    return Promise.resolve({ components: [] });
+  });
   expect(await screen.findByText(/Uma adição registrada é incompatível/)).toBeTruthy();
   expect(screen.getByText(/Data: 2025-06-01/)).toBeTruthy();
   expect(screen.getByText(/Somente água/)).toBeTruthy();
@@ -76,9 +90,55 @@ test('shows the recorded fill and dated addition with its eligibility outcome', 
   expect(screen.getByText(/Tempo decorrido: 365 dias/)).toBeTruthy();
 });
 
+test('shows an addition without inventing a full change or elapsed history', async () => {
+  const action = { actionId: 'topup', eventId: 'event', vehicleComponentId: 'c', type: 'FLUID_TOP_UP' as const, findings: null, baselinePrecision: 'EXACT' as const, ruleId: null, ruleVersion: null, fluidDetails: null };
+  const emptyHistory = { fullChange: null, elapsedDays: null, elapsedKm: null };
+  const interval = { ...coolant.comparisons[0].interval, targetKm: null, remainingKm: null, distancePercent: null, consumedPercent: null, partialCoverage: true, state: 'UNKNOWN' as const };
+  const result = { ...coolant, history: emptyHistory, additions: [{ serviceDate: '2025-06-01', km: 2000, action }], comparisons: [{ ...coolant.comparisons[0], interval }] };
+  setup();
+  invoke.mockImplementation((name: string) => {
+    if (name === 'get_coolant_projection') return Promise.resolve(result);
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [projection] });
+    if (name === 'correction_records') return Promise.resolve({ baselines: [], actions: [] });
+    if (name === 'list_coolant_comparisons') return Promise.resolve([]);
+    return Promise.resolve({ components: [] });
+  });
+  expect(await screen.findByText(/Data: 2025-06-01/)).toBeTruthy();
+  expect(screen.getByText(/Tempo decorrido: Desconhecido · Distância percorrida: Desconhecido/)).toBeTruthy();
+  expect(screen.getAllByText(/Distância restante: Desconhecido · Dias restantes: Desconhecido/).length).toBeGreaterThan(0);
+  expect(screen.queryByText('Nenhuma adição registrada.')).toBeNull();
+});
+
+test('shows the representable official limit and explains partial coverage', async () => {
+  const official = { ...coolant.comparisons[0].interval, remainingKm: -100, consumedPercent: 101, distancePercent: 101, partialCoverage: true, state: 'OVERDUE' as const };
+  const officialRule = { ruleId: 'r', version: 1, componentDefinitionId: 'c', strategy: 'OFFICIAL_INTERVAL' as const, intervalKm: 10000, intervalMonths: 100000, resetActions: ['FLUID_CHANGE' as const], usageProfile: 'NORMAL' as const, sourceId: 's', evidenceClass: 'OFFICIAL' as const, reviewStatus: 'VERIFIED' as const, conditions: null };
+  const officialSource = { sourceId: 's', title: 'Manual sintético', urlOrDocumentId: 'synthetic', sectionOrPage: null, variant: null, conditions: null, retrievedOn: '2025-01-01', evidenceClass: 'OFFICIAL' as const, reviewStatus: 'VERIFIED' as const, notes: null };
+  const result = { ...coolant, eligibility: 'UNREPRESENTABLE', official, officialRule, officialSource };
+  setup();
+  invoke.mockImplementation((name: string) => {
+    if (name === 'get_coolant_projection') return Promise.resolve(result);
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [projection] });
+    if (name === 'correction_records') return Promise.resolve({ baselines: [], actions: [] });
+    if (name === 'list_coolant_comparisons') return Promise.resolve([]);
+    return Promise.resolve({ components: [] });
+  });
+  expect(await screen.findByText(/Um ou mais limites oficiais não podem ser representados/)).toBeTruthy();
+  expect(screen.getByText(/Distância restante: -100 km · Dias restantes: Desconhecido/)).toBeTruthy();
+  expect(screen.getByText(/Dados parciais/)).toBeTruthy();
+});
+
 test('requires resolving a stale draft before submitting against a newer revision', async () => {
   let revision = 2;
-  invoke.mockImplementation((name: string) => name === 'get_vehicle_projections' ? Promise.resolve({ projections: [projection] }) : name === 'correction_records' ? Promise.resolve({ baselines: [], actions: [] }) : name === 'get_coolant_projection' ? Promise.resolve(coolant) : name === 'list_coolant_comparisons' ? Promise.resolve([{ id: 'a', revision, reference: { ...coolant.comparisons[0].reference, name: revision === 2 ? 'Cenário A' : 'Valor atualizado' } }]) : Promise.resolve({ components: [] }));
+  invoke.mockImplementation((name: string) => {
+    if (name === 'get_vehicle_projections') return Promise.resolve({ projections: [projection] });
+    if (name === 'correction_records') return Promise.resolve({ baselines: [], actions: [] });
+    if (name === 'get_coolant_projection') return Promise.resolve(coolant);
+    if (name === 'list_coolant_comparisons') {
+      const reference = { ...coolant.comparisons[0].reference, name: revision === 2 ? 'Cenário A' : 'Valor atualizado' };
+      return Promise.resolve([{ id: 'a', revision, reference }]);
+    }
+    return Promise.resolve({ components: [] });
+  });
   const view = render(<Projections vehicle={vehicle} demo={false} onClose={() => {}} refreshVersion={0} />);
   const edit = (await screen.findByText('Editar Cenário A · revisão 2')).closest('form')!;
   fireEvent.change(within(edit).getByLabelText('Nome da comparação'), { target: { value: 'Meu rascunho' } });
