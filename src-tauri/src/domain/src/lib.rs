@@ -285,6 +285,7 @@ enumeration!(EntityType {
     MaintenanceAction,
     BaselineDeclaration,
     UserReference,
+    CoolantComparison,
     TireRotation
 });
 
@@ -298,7 +299,8 @@ macro_rules! model {
 model!(VehicleTemplate { template_id: TemplateId, version: Version, make: String, model: String, model_year: u16, engine: String, body: String, market: String, variant: String, asset_id: Option<AssetId>, review_status: ReviewStatus });
 model!(ComponentDefinition { component_definition_id: ComponentDefinitionId, template_id: TemplateId, template_version: Version, parent_id: Option<ComponentDefinitionId>, system: String, display_name: String, position: Option<String>, mesh_ids: Vec<MeshId>, applicability: String });
 model!(Source { source_id: SourceId, title: String, url_or_document_id: String, section_or_page: Option<String>, variant: Option<String>, conditions: Option<String>, retrieved_on: CivilDate, evidence_class: EvidenceClass, review_status: ReviewStatus, notes: Option<String> });
-model!(ReferenceRule { rule_id: RuleId, version: Version, component_definition_id: ComponentDefinitionId, strategy: Strategy, interval_km: Option<IntervalKm>, interval_months: Option<IntervalMonths>, reset_actions: Vec<ActionType>, usage_profile: UsageProfile, source_id: Option<SourceId>, evidence_class: EvidenceClass, review_status: ReviewStatus, conditions: Option<String> });
+model!(CoolantRuleEvidence { template_id: TemplateId, template_version: Version, variant: String, fill: FluidDetails, compatible_additions: Vec<FluidDetails> });
+model!(ReferenceRule { #[serde(default, skip_serializing_if = "Option::is_none")] coolant_evidence: Option<CoolantRuleEvidence>, rule_id: RuleId, version: Version, component_definition_id: ComponentDefinitionId, strategy: Strategy, interval_km: Option<IntervalKm>, interval_months: Option<IntervalMonths>, reset_actions: Vec<ActionType>, usage_profile: UsageProfile, source_id: Option<SourceId>, evidence_class: EvidenceClass, review_status: ReviewStatus, conditions: Option<String> });
 model!(Vehicle { vehicle_id: VehicleId, nickname: String, template_id: TemplateId, template_version: Version, usage_profile: Option<UsageProfile>, created_at: Timestamp, revision: Revision });
 model!(VehicleComponent {
     vehicle_component_id: VehicleComponentId,

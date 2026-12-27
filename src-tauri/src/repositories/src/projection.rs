@@ -2,6 +2,7 @@ use super::{
     garage::{id, parse, timestamp},
     Repository, StorageError,
 };
+pub use gear_life_domain::StoredCoolantComparison;
 use gear_life_domain::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -375,5 +376,254 @@ impl Repository {
             [component],
         )?;
         Ok(())
+    }
+}
+
+fn coolant_owner(
+    connection: &Connection,
+    vehicle: &str,
+    component: &str,
+) -> Result<(), StorageError> {
+    let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM vehicle_components WHERE id=?1 AND vehicle_id=?2 AND definition_id='synthetic-uno-coolant')", params![component, vehicle], |r| r.get(0))?;
+    if !exists {
+        return Err(StorageError::NotFound);
+    }
+    Ok(())
+}
+
+fn validate_coolant_reference(reference: &CoolantReference) -> Result<(), StorageError> {
+    if reference.name.trim().is_empty()
+        || (reference.interval_km.is_none() && reference.interval_months.is_none())
+    {
+        return Err(StorageError::InvalidAction);
+    }
+    Ok(())
+}
+
+fn validate_coolant_target(
+    connection: &Connection,
+    reference: &CoolantReference,
+) -> Result<(), StorageError> {
+    if reference
+        .interval_months
+        .is_some_and(|months| months.get() > 119_987)
+    {
+        return Err(StorageError::InvalidAction);
+    }
+    let date = CivilDate::parse("9999-12-31").map_err(|_| StorageError::InvalidAction)?;
+    let history = input(connection, &reference.vehicle_component_id.0, &date)?;
+    let projection = project_coolant(&CoolantProjectionInput {
+        template_id: history.definition.template_id.clone(),
+        template_version: history.definition.template_version,
+        variant: "validation".into(),
+        conditions: None,
+        official_rule: None,
+        comparisons: vec![reference.clone()],
+        history,
+    })
+    .map_err(|_| StorageError::InvalidAction)?;
+    if projection.comparisons[0].unrepresentable {
+        return Err(StorageError::InvalidAction);
+    }
+    Ok(())
+}
+
+fn comparison_audit(
+    connection: &Connection,
+    vehicle: &str,
+    id_value: &str,
+    prior: Option<&StoredCoolantComparison>,
+    next: Option<&StoredCoolantComparison>,
+    reason: &str,
+) -> Result<(), StorageError> {
+    if reason.trim().is_empty() {
+        return Err(StorageError::InvalidAction);
+    }
+    let before = prior.map(|v| v.revision).unwrap_or(0);
+    let after = next.map(|v| v.revision).unwrap_or(before + 1);
+    connection.execute(
+        "INSERT INTO correction_audits VALUES (?1,?2,'COOLANT_COMPARISON',?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            id(connection)?,
+            vehicle,
+            id_value,
+            before,
+            after,
+            serde_json::to_string(&prior).map_err(|e| StorageError::Catalog(e.to_string()))?,
+            serde_json::to_string(&next).map_err(|e| StorageError::Catalog(e.to_string()))?,
+            reason,
+            timestamp(connection)?
+        ],
+    )?;
+    Ok(())
+}
+
+impl Repository {
+    pub fn coolant_comparisons(
+        &self,
+        vehicle: &str,
+        component: &str,
+    ) -> Result<Vec<StoredCoolantComparison>, StorageError> {
+        coolant_owner(&self.connection, vehicle, component)?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT data FROM coolant_comparisons WHERE component_id=?1 ORDER BY id")?;
+        let rows = statement.query_map([component], |row| row.get::<_, String>(0))?;
+        rows.map(|row| decode(&row?)).collect()
+    }
+
+    pub fn create_coolant_comparison(
+        &mut self,
+        vehicle: &str,
+        reference: CoolantReference,
+        reason: &str,
+    ) -> Result<StoredCoolantComparison, StorageError> {
+        validate_coolant_reference(&reference)?;
+        let tx = self.connection.transaction()?;
+        coolant_owner(&tx, vehicle, &reference.vehicle_component_id.0)?;
+        validate_coolant_target(&tx, &reference)?;
+        let value = StoredCoolantComparison {
+            id: id(&tx)?,
+            reference,
+            revision: 0,
+        };
+        tx.execute(
+            "INSERT INTO coolant_comparisons VALUES (?1,?2,?3)",
+            params![
+                value.id,
+                value.reference.vehicle_component_id.0,
+                serde_json::to_string(&value).map_err(|e| StorageError::Catalog(e.to_string()))?
+            ],
+        )?;
+        comparison_audit(&tx, vehicle, &value.id, None, Some(&value), reason)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    pub fn update_coolant_comparison(
+        &mut self,
+        vehicle: &str,
+        component: &str,
+        comparison_id: &str,
+        revision: u64,
+        reference: CoolantReference,
+        reason: &str,
+    ) -> Result<StoredCoolantComparison, StorageError> {
+        validate_coolant_reference(&reference)?;
+        if reference.vehicle_component_id.0 != component {
+            return Err(StorageError::InvalidAction);
+        }
+        let tx = self.connection.transaction()?;
+        coolant_owner(&tx, vehicle, component)?;
+        validate_coolant_target(&tx, &reference)?;
+        let data: String = tx
+            .query_row(
+                "SELECT data FROM coolant_comparisons WHERE id=?1 AND component_id=?2",
+                params![comparison_id, component],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(StorageError::NotFound)?;
+        let prior: StoredCoolantComparison = decode(&data)?;
+        if prior.revision != revision {
+            return Err(StorageError::RevisionConflict);
+        }
+        let value = StoredCoolantComparison {
+            id: prior.id.clone(),
+            reference,
+            revision: revision.checked_add(1).ok_or(StorageError::InvalidAction)?,
+        };
+        tx.execute(
+            "UPDATE coolant_comparisons SET data=?1 WHERE id=?2",
+            params![
+                serde_json::to_string(&value).map_err(|e| StorageError::Catalog(e.to_string()))?,
+                comparison_id
+            ],
+        )?;
+        comparison_audit(
+            &tx,
+            vehicle,
+            comparison_id,
+            Some(&prior),
+            Some(&value),
+            reason,
+        )?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    pub fn remove_coolant_comparison(
+        &mut self,
+        vehicle: &str,
+        component: &str,
+        comparison_id: &str,
+        revision: u64,
+        reason: &str,
+    ) -> Result<(), StorageError> {
+        let tx = self.connection.transaction()?;
+        coolant_owner(&tx, vehicle, component)?;
+        let data: String = tx
+            .query_row(
+                "SELECT data FROM coolant_comparisons WHERE id=?1 AND component_id=?2",
+                params![comparison_id, component],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(StorageError::NotFound)?;
+        let prior: StoredCoolantComparison = decode(&data)?;
+        if prior.revision != revision {
+            return Err(StorageError::RevisionConflict);
+        }
+        tx.execute(
+            "DELETE FROM coolant_comparisons WHERE id=?1",
+            [comparison_id],
+        )?;
+        comparison_audit(&tx, vehicle, comparison_id, Some(&prior), None, reason)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn coolant_projection(
+        &self,
+        vehicle: &str,
+        component: &str,
+        date: &CivilDate,
+    ) -> Result<CoolantProjection, StorageError> {
+        let comparisons = self
+            .coolant_comparisons(vehicle, component)?
+            .into_iter()
+            .map(|v| v.reference)
+            .collect();
+        let history = input(&self.connection, component, date)?;
+        let template_id = history.definition.template_id.clone();
+        let template_version = history.definition.template_version;
+        let variant: String = self.connection.query_row("SELECT json_extract(t.data,'$.template.variant') FROM vehicle_components c JOIN vehicles v ON v.id=c.vehicle_id JOIN catalog_templates t ON t.snapshot_id=c.snapshot_id AND t.external_id=v.template_id WHERE c.id=?1", [component], |r| r.get(0))?;
+        let official_rule =
+            history
+                .rule
+                .as_ref()
+                .zip(history.source.as_ref())
+                .and_then(|(rule, source)| {
+                    rule.coolant_evidence.as_ref().map(|evidence| CoolantRule {
+                        rule: rule.clone(),
+                        source: source.clone(),
+                        template_id: evidence.template_id.clone(),
+                        template_version: evidence.template_version,
+                        variant: evidence.variant.clone(),
+                        conditions: rule.conditions.clone(),
+                        fill: evidence.fill.clone(),
+                        compatible_additions: evidence.compatible_additions.clone(),
+                    })
+                });
+        project_coolant(&CoolantProjectionInput {
+            history,
+            template_id,
+            template_version,
+            variant,
+            conditions: None,
+            official_rule,
+            comparisons,
+        })
+        .map_err(|e| StorageError::Catalog(e.message))
     }
 }
